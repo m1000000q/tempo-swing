@@ -32,6 +32,8 @@ class Hole(val ref: Int, val par: Int?, val line: List<LatLon>) {
 
 class Course(val holes: List<Hole>) {
     fun hole(ref: Int) = holes.firstOrNull { it.ref == ref }
+    /** With several courses stored, the hole with that number closest to the player. */
+    fun hole(ref: Int, near: LatLon) = holes.filter { it.ref == ref }.minByOrNull { dist(near, it.pin) }
     fun nearestHole(p: LatLon) = holes.minByOrNull { h -> h.line.zipWithNext().minOf { (a, b) -> segDist(p, a, b) } }
 }
 

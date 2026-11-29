@@ -13,10 +13,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 class GpsActivity : Activity(), LocationListener {
@@ -68,7 +64,7 @@ class GpsActivity : Activity(), LocationListener {
             val pad = (resources.displayMetrics.widthPixels * 0.1).toInt()
             setPadding(pad, pad / 2, pad, pad / 2)
             listOf(holeRow, centreTv, fbTv, hazTv, shotTv, statusTv).forEach { addView(it) }
-            setOnLongClickListener { course = null; cacheFile().delete(); here?.let { load(it) }; true }
+            setOnLongClickListener { course = null; here?.let { load(it) }; true }
         }
         setContentView(root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -100,7 +96,7 @@ class GpsActivity : Activity(), LocationListener {
         val first = here == null
         here = p; accuracy = l.accuracy
         if (course == null && !loading) {
-            val cached = readCache(p)
+            val cached = stored(p)
             if (cached != null) { course = cached; pickHole(p) } else load(p)
         } else if (first) pickHole(p)
         autoAdvance(p)
@@ -111,7 +107,7 @@ class GpsActivity : Activity(), LocationListener {
 
     /** Walking onto the next tee moves to the next hole. */
     private fun autoAdvance(p: LatLon) {
-        val nxt = course?.hole(holeRef + 1) ?: return
+        val nxt = course?.hole(holeRef + 1, p) ?: return
         if (dist(p, nxt.tee) < 25) holeRef = nxt.ref
     }
 
@@ -148,37 +144,18 @@ class GpsActivity : Activity(), LocationListener {
         shotTv.text = if (s == null || p == null) "Tocá acá: medir golpe" else "Golpe: ${dist(s, p).toInt()} m (tocá para cerrar)"
     }
 
-    // --- course data: OpenStreetMap via Overpass, cached on the watch ---
-    private fun cacheFile() = File(filesDir, "course.json")
-
-    private fun readCache(p: LatLon): Course? = try {
-        val f = cacheFile()
-        if (!f.exists()) null else parseCourse(f.readText()).takeIf { c -> c.holes.isNotEmpty() && c.holes.any { dist(p, it.pin) < 3000 } }
-    } catch (_: Exception) { null }
+    // --- course data: downloaded courses first, else fetch around the player ---
+    private fun stored(p: LatLon): Course? =
+        CourseStore.loadAll(this).takeIf { c -> c.holes.any { dist(p, it.pin) < 3000 } }
 
     private fun load(p: LatLon) {
         loading = true; render()
         thread {
-            val body = "data=" + URLEncoder.encode(overpassQuery(p), "UTF-8")
-            var text: String? = null
-            for (host in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")) {
-                try {
-                    val c = URL(host).openConnection() as HttpURLConnection
-                    c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 45000
-                    c.setRequestProperty("User-Agent", "TempoSwing/0.2 (Wear OS golf app)")
-                    c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                    c.outputStream.use { it.write(body.toByteArray()) }
-                    if (c.responseCode == 200) { text = c.inputStream.bufferedReader().readText(); break }
-                } catch (_: Exception) {}
-            }
+            val n = CourseStore.download(this, "aqui", p, 2500)
             runOnUiThread {
                 loading = false
-                val t = text
-                if (t == null) statusTv.text = "Sin conexión. Mantené apretado para reintentar"
-                else {
-                    try { course = parseCourse(t); cacheFile().writeText(t); pickHole(p) } catch (_: Exception) { course = Course(emptyList()) }
-                    render()
-                }
+                if (n == null) statusTv.text = "Sin conexión. Mantené apretado para reintentar"
+                else { course = CourseStore.loadAll(this); pickHole(p); render() }
             }
         }
     }
