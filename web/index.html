@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0a6b34">
+<title>Tempo de swing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, used outdoors on the range
+   IDEA a golf scoreboard / yardage book: bold condensed numbers on fairway green
+   PICTURE the last swing drawn large: tempo bar (back vs down) + sensor trace with start/top/impact
+   COLOUR white ground, fairway green #0a6b34, flag yellow #ffd23f accent, near-black ink
+   TYPE Barlow Condensed 800 for numbers + Barlow
+   LAYOUT phone first: title, readout, picture, controls, session; two columns on wide screens */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07160d);--ink:light-dark(#0c1a12,#eef5ef);--mute:light-dark(#4a5a50,#a9bcae);--green:light-dark(#0a6b34,#2fbf6b);--green2:light-dark(#e3f2e8,#0f2b1a);--flag:#ffd23f;--line:light-dark(#d5e2d9,#1e3a29);--bad:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:max(16px,env(safe-area-inset-top,0px)) max(5vw,16px,env(safe-area-inset-right,0px)) 40px max(5vw,16px,env(safe-area-inset-left,0px))}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+h1{font:800 clamp(32px,7vw,48px)/1.05 "Barlow Condensed",sans-serif;letter-spacing:-.01em;margin:0}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;background:var(--green2);font-weight:600;font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute)}
+.chip[data-s=ready] .dot{background:var(--green)}
+.chip[data-s=swing] .dot{background:var(--flag)}
+.chip[data-s=address] .dot{background:var(--flag);animation:p 1s infinite}
+@keyframes p{50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.chip .dot{animation:none!important}}
+.grid{display:grid;gap:16px}
+@media(min-width:860px){.grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}}
+.board{background:var(--green);color:#fff;border-radius:14px;padding:18px 18px 14px}
+.ratio{font:800 clamp(72px,20vw,120px)/.9 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.ratio small{font-size:.4em;opacity:.8}
+.verdict{font-weight:600;font-size:18px;margin:6px 0 12px;min-height:1.5em}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(7em,1fr));gap:10px;border-top:1px solid rgba(255,255,255,.3);padding-top:10px}
+.nums b{display:block;font:800 30px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nums span{font-size:13px;opacity:.85}
+.tbar{position:relative;height:34px;margin-top:14px;border-radius:6px;overflow:hidden;background:rgba(255,255,255,.15);display:flex}
+.tbar i{display:block;height:100%}
+.tbar .b{background:#fff}.tbar .d{background:var(--flag)}
+.tbar .tgt{position:absolute;top:-4px;bottom:-4px;width:3px;background:#0c1a12;left:75%}
+.tlab{display:flex;justify-content:space-between;font-size:13px;opacity:.9;margin-top:4px}
+.tip{background:var(--green2);border-radius:12px;padding:12px 14px;margin-top:12px;font-size:16px}
+.fig{position:relative;height:200px;border:1px solid var(--line);border-radius:12px;margin-top:16px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h2{font:800 24px/1.1 "Barlow Condensed",sans-serif;margin:0 0 10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+button,select{font:600 16px Barlow,sans-serif;min-height:46px;border-radius:10px;padding:0 16px;border:1.5px solid var(--green);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--green);color:#fff}
+button:active{transform:translateY(1px)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--flag);outline-offset:2px}
+label{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:16px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.stats b{display:block;font:800 28px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mute)}
+ol{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+li{display:grid;grid-template-columns:auto auto 1fr;gap:12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+li b{font:800 22px "Barlow Condensed",sans-serif}
+li .n{color:var(--mute);font-size:13px}
+li .bad{color:var(--bad)}
+.how{margin-top:16px;color:var(--mute);font-size:15px}
+.how ol{max-height:none}.how li{display:list-item;border:0;padding:2px 0;list-style:decimal inside}
+.err{color:var(--bad);font-weight:600;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Tempo de swing</h1>
+  <span class="chip" id="chip" data-s="off"><span class="dot"></span><span id="status">Sensores apagados</span></span>
+</header>
+
+<div class="grid">
+<section>
+  <div class="board">
+    <div class="ratio" id="ratio">3,0<small> : 1</small></div>
+    <div class="verdict" id="verdict">Ejemplo. Activá los sensores y pegale.</div>
+    <div class="nums">
+      <div><b id="vBack">810 ms</b><span>Backswing</span></div>
+      <div><b id="vDown">270 ms</b><span>Bajada</span></div>
+      <div><b id="vTot">1,08 s</b><span>Total</span></div>
+      <div><b id="vPeak">1650°/s</b><span>Pico de giro</span></div>
+    </div>
+    <div class="tbar" aria-hidden="true"><i class="b" id="barB" style="width:75%"></i><i class="d" id="barD" style="width:25%"></i><span class="tgt"></span></div>
+    <div class="tlab"><span>Subida</span><span>La línea marca el 3:1</span><span>Bajada</span></div>
+  </div>
+  <div class="tip" id="tip">Los tours promedian cerca de 3:1. Lo que más importa es repetir siempre el mismo ratio.</div>
+  <div class="fig"><canvas id="cv"></canvas></div>
+  <div class="legend"><span><i style="background:var(--green)"></i>Subida</span><span><i style="background:var(--flag)"></i>Bajada</span><span>Velocidad de giro del antebrazo en el tiempo</span></div>
+</section>
+
+<aside class="grid" style="grid-template-columns:minmax(0,1fr);align-content:start">
+  <div class="panel">
+    <h2>Sensor</h2>
+    <div class="btns">
+      <button class="pri" id="bOn">Activar sensores</button>
+      <button id="bSim">Simular swing</button>
+    </div>
+    <div class="err" id="err" hidden></div>
+    <label><input type="checkbox" id="snd" checked> Sonido al detectar el swing</label>
+    <div class="row">
+      <select id="tgt" aria-label="Tempo objetivo">
+        <option value="21">21/7 (rápido: 0,70 + 0,23 s)</option>
+        <option value="24" selected>24/8 (medio: 0,80 + 0,27 s)</option>
+        <option value="27">27/9 (lento: 0,90 + 0,30 s)</option>
+      </select>
+      <button id="bMet">Escuchar tempo</button>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Sesión</h2>
+    <div class="stats">
+      <div><b id="sN">0</b><span>Swings</span></div>
+      <div><b id="sAvg">–</b><span>Ratio medio</span></div>
+      <div><b id="sSd">–</b><span>Consistencia</span></div>
+    </div>
+    <ol id="list"></ol>
+    <div class="row"><button id="bClr">Borrar sesión</button></div>
+  </div>
+</aside>
+</div>
+
+<div class="how">
+  <strong>Cómo usarlo</strong>
+  <ol>
+    <li>Poné el celular en un brazalete de running en el antebrazo izquierdo (si sos diestro), cerca de la muñeca y con la pantalla hacia afuera.</li>
+    <li>Tocá <em>Activar sensores</em>. En iPhone vas a tener que aceptar el permiso de movimiento.</li>
+    <li>Quedate quieto en el address 1 segundo hasta que el estado diga <em>Listo</em>, y pegale.</li>
+    <li>Mide el tempo (subida contra bajada). Para medir cast hace falta un segundo sensor en el dorso de la mano, que viene en la próxima versión.</li>
+  </ol>
+</div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const STILL=15,START=40,MINPEAK=400,STILL_MS=600;
+const TGT={21:[700,233],24:[800,267],27:[900,300]};
+let state='off',stillT=null,buf=[],rec=[],peak=0,peakT=0,lowT=null,cool=0,last=null;
+let swings=[];
+try{swings=JSON.parse(localStorage.getItem('swings')||'[]')}catch(e){}
+let ac=null;
+const audio=()=>{if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}if(ac&&ac.state==='suspended')ac.resume();return ac};
+function beep(f,at=0,d=.09){const a=audio();if(!a)return;const o=a.createOscillator(),g=a.createGain();o.frequency.value=f;o.connect(g);g.connect(a.destination);const t=a.currentTime+at;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.4,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.start(t);o.stop(t+d+.02)}
+const fmt=(x,d=1)=>x.toFixed(d).replace('.',',');
+
+function setState(s,txt){state=s;$('chip').dataset.s=s;$('status').textContent=txt}
+
+function sample(t,g){
+  buf.push([t,g]);while(buf.length&&t-buf[0][0]>6000)buf.shift();
+  if(state==='off')return;
+  if(state==='cool'){if(t>cool)setState('address','Quieto en el address…');stillT=null;return}
+  if(state==='address'){
+    if(g<STILL){if(stillT===null)stillT=t;if(t-stillT>=STILL_MS){setState('ready','Listo: pegale');if($('snd').checked)beep(660,0,.05)}}else stillT=null;
+    return}
+  if(state==='ready'){
+    if(g>START){
+      let i=buf.length-1;while(i>0&&buf[i][1]>=12&&t-buf[i][0]<400)i--;
+      rec=buf.slice(i);peak=0;lowT=null;setState('swing','Swing…')}
+    return}
+  if(state==='swing'){
+    rec.push([t,g]);if(g>peak){peak=g;peakT=t}
+    const dur=t-rec[0][0];
+    if(peak<MINPEAK){ if(g<STILL){if(lowT===null)lowT=t;if(t-lowT>800){setState('ready','Listo: pegale')}}else lowT=null;
+      if(dur>3000){setState('address','Quieto en el address…');stillT=null}
+      return}
+    if(g<80){if(lowT===null)lowT=t}else lowT=null;
+    if((lowT!==null&&t-lowT>300)||t-peakT>1500||dur>5000){analyze(rec);cool=t+1200;setState('cool','Analizando…')}
+  }
+}
+
+function analyze(r){
+  const t=r.map(x=>x[0]),s=r.map((x,i)=>{let a=0,n=0;for(let k=-2;k<=2;k++){const v=r[i+k];if(v){a+=v[1];n++}}return a/n});
+  let mx=0;s.forEach(v=>{if(v>mx)mx=v});
+  let ii=s.findIndex(v=>v>=.97*mx);
+  const t0=t[0],tI=t[ii];
+  let tt=-1,mn=1e9;
+  for(let i=0;i<ii;i++){if(t[i]<t0+.3*(tI-t0)||t[i]>tI-80)continue;if(s[i]<mn){mn=s[i];tt=i}}
+  if(tt<0){show(null,'No reconocí el swing. Probá de nuevo desde el address.');return}
+  const back=t[tt]-t0,down=tI-t[tt];
+  if(back<350||back>2000||down<120||down>700){show(null,'Ese movimiento no parece un swing completo. Probá de nuevo.');return}
+  const sw={back:Math.round(back),down:Math.round(down),ratio:back/down,peak:Math.round(Math.max(...r.map(x=>x[1]))),ts:Date.now()};
+  last={r,t0,tT:t[tt],tI};
+  swings.push(sw);if(swings.length>200)swings.shift();
+  try{localStorage.setItem('swings',JSON.stringify(swings))}catch(e){}
+  if($('snd').checked){beep(880);beep(1175,.12)}
+  show(sw);renderSession();draw();
+}
+
+function advice(sw){
+  const [tb]=TGT[$('tgt').value],q=sw.ratio;
+  if(q>=2.7&&q<=3.3){
+    if(sw.back<tb*.85)return['Ratio de tour','Buen ratio, aunque más rápido que el objetivo. Si te sentís apurado, elegí un tempo más rápido o bajá un cambio.'];
+    if(sw.back>tb*1.2)return['Ratio de tour','Buen ratio pero lento comparado con el objetivo. Probá un tempo más lento si te sale natural.'];
+    return['Ratio de tour','Excelente. Ahora repetilo: la consistencia vale más que el número.']}
+  if(q<2.7){
+    if(sw.back<tb*.85)return['Subida apurada','Estás subiendo muy rápido. Llevá el palo más tranquilo y completá el giro antes de bajar.'];
+    return['Bajada sin aceleración','La subida está bien pero la bajada tarda. Dejá que el palo acelere hacia la pelota, sin frenar.']}
+  if(sw.back>tb*1.2)return['Subida lenta o pausa arriba','Subís muy lento o te quedás arriba. Buscá una transición continua.'];
+  return['Bajada muy brusca','La bajada es muy rápida en relación a la subida, como si tiraras desde arriba. Arrancá la bajada con el cuerpo, no con los brazos.'];
+}
+
+function show(sw,msg){
+  if(!sw){$('verdict').textContent=msg;return}
+  const [v,tip]=advice(sw);
+  $('ratio').innerHTML='';$('ratio').append(fmt(sw.ratio));const sm=document.createElement('small');sm.textContent=' : 1';$('ratio').append(sm);
+  $('verdict').textContent=v;$('tip').textContent=tip;
+  $('vBack').textContent=sw.back+' ms';$('vDown').textContent=sw.down+' ms';
+  $('vTot').textContent=fmt((sw.back+sw.down)/1000,2)+' s';$('vPeak').textContent=sw.peak+'°/s';
+  const p=sw.back/(sw.back+sw.down)*100;$('barB').style.width=p+'%';$('barD').style.width=(100-p)+'%';
+}
+
+function renderSession(){
+  const n=swings.length;$('sN').textContent=n;
+  if(!n){$('sAvg').textContent='–';$('sSd').textContent='–';$('list').innerHTML='';return}
+  const rs=swings.map(s=>s.ratio),m=rs.reduce((a,b)=>a+b,0)/n,sd=Math.sqrt(rs.reduce((a,b)=>a+(b-m)**2,0)/n);
+  $('sAvg').textContent=fmt(m);$('sSd').textContent=n>1?'±'+fmt(sd,2):'–';
+  $('list').innerHTML=swings.map((s,i)=>{const ok=s.ratio>=2.7&&s.ratio<=3.3;return`<li><span class="n">#${i+1}</span><b class="${ok?'':'bad'}">${fmt(s.ratio)}:1</b><span>${s.back} / ${s.down} ms</span></li>`}).reverse().join('');
+}
+
+const cv=$('cv');
+function draw(){
+  const W=cv.clientWidth,H=cv.clientHeight,dpr=devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;
+  const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,W,H);
+  const cs=getComputedStyle(document.body),mute=cs.getPropertyValue('--mute').trim()||'#888';
+  const probe=document.createElement('span');document.body.append(probe);
+  probe.style.color='var(--green)';const green=getComputedStyle(probe).color;probe.style.color='var(--mute)';const mc=getComputedStyle(probe).color;probe.remove();
+  const L=8,R=8,T=14,B=22;
+  if(!last){c.fillStyle=mc;c.font='14px Barlow,sans-serif';c.fillText('El gráfico de tu último swing aparece acá.',16,H/2);return}
+  const r=last.r,t0=r[0][0],t1=r[r.length-1][0],mx=Math.max(...r.map(x=>x[1]));
+  const X=t=>L+(t-t0)/(t1-t0)*(W-L-R),Y=g=>H-B-(g/mx)*(H-T-B);
+  const seg=(a,b,col)=>{c.beginPath();let f=1;r.forEach(([t,g])=>{if(t<a||t>b)return;f?c.moveTo(X(t),Y(g)):c.lineTo(X(t),Y(g));f=0});c.lineTo(X(Math.min(b,t1)),H-B);c.lineTo(X(a),H-B);c.closePath();c.fillStyle=col;c.fill()};
+  seg(last.t0,last.tT,green);seg(last.tT,last.tI,'#ffd23f');
+  c.beginPath();r.forEach(([t,g],i)=>i?c.lineTo(X(t),Y(g)):c.moveTo(X(t),Y(g)));c.strokeStyle=mc;c.lineWidth=1.5;c.stroke();
+  c.fillStyle=mc;c.font='13px Barlow,sans-serif';c.textAlign='center';
+  [[last.t0,'Inicio'],[last.tT,'Tope'],[last.tI,'Impacto']].forEach(([t,l])=>{c.fillRect(X(t)-.5,T,1,H-T-B);c.fillText(l,Math.max(24,Math.min(W-28,X(t))),H-6)});
+}
+new ResizeObserver(draw).observe(cv);
+
+function onMotion(e){const r=e.rotationRate;if(!r)return;const a=r.alpha||0,b=r.beta||0,g=r.gamma||0;sample(e.timeStamp||performance.now(),Math.sqrt(a*a+b*b+g*g))}
+let wl=null;
+$('bOn').onclick=async()=>{
+  audio();$('err').hidden=true;
+  if(state!=='off'){window.removeEventListener('devicemotion',onMotion);setState('off','Sensores apagados');$('bOn').textContent='Activar sensores';try{wl&&wl.release()}catch(e){}return}
+  if(!('DeviceMotionEvent' in window)){$('err').textContent='Este dispositivo no tiene sensores de movimiento. Usá un celular o probá con Simular swing.';$('err').hidden=false;return}
+  try{if(typeof DeviceMotionEvent.requestPermission==='function'){const p=await DeviceMotionEvent.requestPermission();if(p!=='granted')throw 0}}
+  catch(e){$('err').textContent='No se otorgó el permiso de movimiento. En iPhone: Ajustes › Safari › Movimiento y orientación.';$('err').hidden=false;return}
+  let got=false;const chk=e=>{if(e.rotationRate&&e.rotationRate.alpha!==null)got=true};window.addEventListener('devicemotion',chk);
+  setTimeout(()=>{window.removeEventListener('devicemotion',chk);if(!got&&state!=='off'){$('err').textContent='No llegan datos del giroscopio. Este navegador o equipo no lo expone.';$('err').hidden=false}},1500);
+  window.addEventListener('devicemotion',onMotion);
+  setState('address','Quieto en el address…');stillT=null;$('bOn').textContent='Apagar sensores';
+  try{wl=await navigator.wakeLock.request('screen')}catch(e){}
+};
+
+$('bSim').onclick=()=>{
+  audio();const prev=state;if(prev==='off')setState('address','');
+  const Tb=650+Math.random()*450,Td=210+Math.random()*130,dt=1000/60;let t=performance.now()+1e5,n=()=>Math.random()*6;
+  const pts=[];
+  for(let x=0;x<1000;x+=dt)pts.push(3+n()*.6);
+  for(let x=0;x<Tb;x+=dt)pts.push(20+380*Math.sin(Math.PI*x/Tb)**.8+n());
+  for(let x=0;x<Td;x+=dt)pts.push(20+1800*(x/Td)**1.5+n()*4);
+  for(let x=0;x<500;x+=dt)pts.push(1820*Math.exp(-x/120)+n());
+  for(let x=0;x<800;x+=dt)pts.push(3+n()*.6);
+  state='address';stillT=null;pts.forEach(g=>{sample(t,g);t+=dt});
+  cool=0;if(prev==='off')setState('off','Sensores apagados (simulación)');else setState('address','Quieto en el address…');
+};
+
+$('bMet').onclick=()=>{const [b,d]=TGT[$('tgt').value];for(let k=0;k<3;k++){const o=k*2.2;beep(440,o,.12);beep(660,o+b/1000,.08);beep(990,o+(b+d)/1000,.14)}};
+$('tgt').onchange=()=>{if(swings.length)show(swings[swings.length-1])};
+$('bClr').onclick=()=>{swings=[];try{localStorage.removeItem('swings')}catch(e){}renderSession()};
+renderSession();if(swings.length)show(swings[swings.length-1]);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+.gradle/
+**/.gradle/
+**/build/
+app/build/
+local.properties
+*.keystore
+
+!wear/signing/tempo.keystore
