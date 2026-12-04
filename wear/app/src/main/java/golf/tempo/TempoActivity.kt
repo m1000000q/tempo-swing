@@ -32,6 +32,10 @@ class TempoActivity : Activity(), SensorEventListener {
     private lateinit var times: TextView
     private lateinit var session: TextView
     private var active = false
+    private var lastShown = 0L
+    private var samples = 0
+    private var rateFrom = 0L
+    private var hz = 0
     private val swings = ArrayList<Swing>()
 
     private val detector = SwingDetector(
@@ -76,7 +80,7 @@ class TempoActivity : Activity(), SensorEventListener {
         val g = gyro ?: return
         active = !active
         if (active) {
-            detector.reset()
+            detector.reset(); samples = 0; rateFrom = 0L; hz = 0
             sm.registerListener(this, g, 5000) // 5 ms = 200 Hz, the max without extra permission
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -90,6 +94,15 @@ class TempoActivity : Activity(), SensorEventListener {
         val (x, y, z) = Triple(e.values[0], e.values[1], e.values[2])
         val dps = sqrt((x * x + y * y + z * z).toDouble()) * 57.29578
         detector.feed(e.timestamp / 1e6, dps)
+        // Diagnostics: while waiting for stillness show the live rotation and sample rate.
+        samples++
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (rateFrom == 0L) rateFrom = now
+        if (now - rateFrom >= 1000) { hz = samples; samples = 0; rateFrom = now }
+        if (detector.phase == Phase.ADDRESS && now - lastShown > 250) {
+            lastShown = now
+            status.text = "Quieto en el address…\ngiro ${dps.toInt()}°/s (<15) · $hz Hz"
+        }
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}

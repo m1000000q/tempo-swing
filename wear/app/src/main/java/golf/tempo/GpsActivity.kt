@@ -5,14 +5,23 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlin.concurrent.thread
 
 class GpsActivity : Activity(), LocationListener {
@@ -34,6 +43,24 @@ class GpsActivity : Activity(), LocationListener {
     private var accuracy = 0f
     private var shotFrom: LatLon? = null
     private var loading = false
+    private var asked = false
+    private var startedAt = 0L
+    private var fixAt = 0L
+    private var source = ""
+    private var satsUsed = 0
+    private var satsSeen = 0
+    private var locationOff = false
+    private val ui = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable { override fun run() { render(); ui.postDelayed(this, 1000) } }
+    private val fusedCb = object : LocationCallback() {
+        override fun onLocationResult(r: LocationResult) { r.lastLocation?.let { onLocationChanged(it) } }
+    }
+    private val gnssCb = object : GnssStatus.Callback() {
+        override fun onSatelliteStatusChanged(st: GnssStatus) {
+            satsSeen = st.satelliteCount
+            satsUsed = (0 until st.satelliteCount).count { st.usedInFix(it) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +101,8 @@ class GpsActivity : Activity(), LocationListener {
     override fun onResume() {
         super.onResume()
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 1)
+            if (!asked) { asked = true; requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) }
+            else statusTv.text = "Sin permiso de ubicación: Ajustes › Apps › Golf › Permisos"
         } else start()
     }
 
@@ -83,15 +111,44 @@ class GpsActivity : Activity(), LocationListener {
         else statusTv.text = "Sin permiso de ubicación"
     }
 
+    /**
+     * Listens to every location source at once: Google's fused location (uses the phone's GPS over
+     * Bluetooth, Wi-Fi and the watch's own GPS) plus the watch's GPS and network providers directly.
+     * A cold watch GPS can take minutes for a first fix; the other sources answer in seconds.
+     */
     @Suppress("MissingPermission")
     private fun start() {
-        try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this) }
-        catch (e: Exception) { statusTv.text = "GPS no disponible" }
+        startedAt = SystemClock.elapsedRealtime()
+        locationOff = !lm.isLocationEnabled
+        for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused", LocationManager.PASSIVE_PROVIDER)) {
+            try { lm.getLastKnownLocation(prov)?.let { if (System.currentTimeMillis() - it.time < 10 * 60_000) onLocationChanged(it) } } catch (_: Exception) {}
+        }
+        try {
+            LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(
+                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L).setMinUpdateIntervalMillis(500L).build(),
+                fusedCb, Looper.getMainLooper())
+        } catch (_: Exception) {}
+        for (prov in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            try { if (lm.allProviders.contains(prov)) lm.requestLocationUpdates(prov, 1000L, 0f, this) } catch (_: Exception) {}
+        }
+        try { lm.registerGnssStatusCallback(gnssCb, ui) } catch (_: Exception) {}
+        ui.removeCallbacks(tick); ui.post(tick)
     }
 
-    override fun onPause() { super.onPause(); lm.removeUpdates(this) }
+    override fun onPause() {
+        super.onPause()
+        lm.removeUpdates(this)
+        try { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(fusedCb) } catch (_: Exception) {}
+        try { lm.unregisterGnssStatusCallback(gnssCb) } catch (_: Exception) {}
+        ui.removeCallbacks(tick)
+    }
 
     override fun onLocationChanged(l: Location) {
+        // Keep a precise fix rather than overwrite it with a rough Wi-Fi/cell one arriving just after.
+        val now = SystemClock.elapsedRealtime()
+        if (here != null && now - fixAt < 5000 && l.accuracy > accuracy * 2 && l.accuracy > 20) return
+        fixAt = now; locationOff = false
+        source = when (l.provider) { LocationManager.GPS_PROVIDER -> "GPS reloj"; LocationManager.NETWORK_PROVIDER -> "Wi‑Fi/red"; else -> "combinada" }
         val p = LatLon(l.latitude, l.longitude)
         val first = here == null
         here = p; accuracy = l.accuracy
@@ -124,12 +181,16 @@ class GpsActivity : Activity(), LocationListener {
 
     private fun render() {
         val p = here
+        val secs = if (startedAt == 0L) 0 else ((SystemClock.elapsedRealtime() - startedAt) / 1000).toInt()
+        val age = if (fixAt == 0L) 0 else ((SystemClock.elapsedRealtime() - fixAt) / 1000).toInt()
         statusTv.text = when {
+            locationOff && p == null -> "Ubicación apagada: Ajustes › Ubicación"
             loading -> "Cargando campo…"
-            p == null -> "Buscando GPS…"
+            p == null -> "Buscando ubicación… ${secs}s\nSatélites $satsUsed/$satsSeen"
+            age > 15 -> "Sin señal hace ${age}s · sat $satsUsed/$satsSeen"
             course == null -> "Sin datos del campo"
             course!!.holes.isEmpty() -> "Campo sin hoyos en OpenStreetMap"
-            else -> "GPS ±${accuracy.toInt()} m · © OpenStreetMap"
+            else -> "±${accuracy.toInt()} m · $source · © OSM"
         }
         val h = course?.let { c -> p?.let { pos -> c.holes.filter { it.ref == holeRef }.minByOrNull { dist(pos, it.pin) } } }
         holeTv.text = if (h == null) "Hoyo –" else "Hoyo ${h.ref}" + (h.par?.let { " · Par $it" } ?: "")
@@ -161,5 +222,5 @@ class GpsActivity : Activity(), LocationListener {
     }
 
     override fun onProviderEnabled(provider: String) {}
-    override fun onProviderDisabled(provider: String) { statusTv.text = "Activá la ubicación" }
+    override fun onProviderDisabled(provider: String) { locationOff = !lm.isLocationEnabled; render() }
 }
