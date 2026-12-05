@@ -194,7 +194,12 @@ class GpsActivity : Activity(), LocationListener {
         }
         val h = course?.let { c -> p?.let { pos -> c.holes.filter { it.ref == holeRef }.minByOrNull { dist(pos, it.pin) } } }
         holeTv.text = if (h == null) "Hoyo –" else "Hoyo ${h.ref}" + (h.par?.let { " · Par $it" } ?: "")
-        if (h == null || p == null) { centreTv.text = "–"; fbTv.text = ""; hazTv.text = "" }
+        val far = if (p == null) null else course?.holes?.minOfOrNull { dist(p, it.pin) }?.takeIf { it > 1500 }
+        if (far != null) {
+            holeTv.text = "Lejos del campo"
+            centreTv.text = String.format(java.util.Locale("es", "ES"), "%.1f km", far / 1000)
+            fbTv.text = "al green más cercano"; hazTv.text = ""
+        } else if (h == null || p == null) { centreTv.text = "–"; fbTv.text = ""; hazTv.text = "" }
         else {
             val y = yardage(h, p)
             centreTv.text = "${y.centre}"
@@ -212,10 +217,10 @@ class GpsActivity : Activity(), LocationListener {
     private fun load(p: LatLon) {
         loading = true; render()
         thread {
-            val n = CourseStore.download(this, "aqui", p, 2500)
+            val r = CourseStore.download(this, "aqui", p, 2500)
             runOnUiThread {
                 loading = false
-                if (n == null) statusTv.text = "Sin conexión. Mantené apretado para reintentar"
+                if (r.holes == null) statusTv.text = "${r.error}. Mantené apretado para reintentar"
                 else { course = CourseStore.loadAll(this); pickHole(p); render() }
             }
         }

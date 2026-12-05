@@ -3,8 +3,10 @@ package golf.tempo
 import android.content.Context
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
 
 /** A course the player can download at home, before going to play. */
 data class KnownCourse(val id: String, val name: String, val centre: LatLon, val radius: Int)
@@ -20,12 +22,16 @@ object CourseStore {
     private fun dir(ctx: Context) = File(ctx.filesDir, "courses").apply { mkdirs() }
     fun file(ctx: Context, id: String) = File(dir(ctx), "$id.json")
 
-    /** Downloads and stores a course; returns how many holes it has, or null on network failure. */
-    fun download(ctx: Context, id: String, centre: LatLon, radius: Int): Int? {
-        val text = fetch(overpassQuery(centre, radius)) ?: return null
-        val holes = try { parseCourse(text).holes.size } catch (_: Exception) { return null }
-        file(ctx, id).writeText(text)
-        return holes
+    /** Result of a download: number of holes, or why it failed. */
+    data class Result(val holes: Int?, val error: String?)
+
+    /** Downloads and stores a course. */
+    fun download(ctx: Context, id: String, centre: LatLon, radius: Int): Result {
+        val (text, err) = fetch(overpassQuery(centre, radius))
+        if (text == null) return Result(null, err)
+        val holes = try { parseCourse(text).holes.size } catch (_: Exception) { return Result(null, "Respuesta inválida") }
+        if (holes > 0 || !file(ctx, id).exists()) file(ctx, id).writeText(text)
+        return Result(holes, null)
     }
 
     fun holesIn(ctx: Context, id: String): Int? = try {
@@ -40,18 +46,30 @@ object CourseStore {
         return Course(holes.sortedBy { it.ref })
     }
 
-    private fun fetch(query: String): String? {
+    /**
+     * The public Overpass servers limit how often one device may ask: on "busy" (429/504) wait and
+     * retry, alternating between two servers. Returns the text, or null and a reason for the player.
+     */
+    private fun fetch(query: String): Pair<String?, String?> {
         val body = "data=" + URLEncoder.encode(query, "UTF-8")
-        for (host in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")) {
+        val hosts = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+        var reason = "Sin conexión"
+        for (attempt in 0 until 4) {
+            val host = hosts[attempt % hosts.size]
             try {
                 val c = URL(host).openConnection() as HttpURLConnection
-                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 60000
-                c.setRequestProperty("User-Agent", "GolfWatch/0.3 (Wear OS golf app)")
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 15000; c.readTimeout = 70000
+                c.setRequestProperty("User-Agent", "GolfWatch/0.6 (Wear OS golf app)")
                 c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 c.outputStream.use { it.write(body.toByteArray()) }
-                if (c.responseCode == 200) return c.inputStream.bufferedReader().readText()
-            } catch (_: Exception) {}
+                val code = c.responseCode
+                if (code == 200) return c.inputStream.bufferedReader().readText() to null
+                reason = if (code == 429 || code == 504) "Servidor ocupado ($code)" else "Error del servidor ($code)"
+            } catch (_: UnknownHostException) { reason = "Sin internet"
+            } catch (_: SocketTimeoutException) { reason = "Tiempo agotado"
+            } catch (_: Exception) { reason = "Sin conexión" }
+            Thread.sleep(4000L * (attempt + 1))
         }
-        return null
+        return null to reason
     }
 }

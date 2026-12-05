@@ -64,13 +64,14 @@ class CoursesActivity : Activity() {
         if (busy) return
         busy = true
         thread {
-            for (k in ks) {
+            for ((i, k) in ks.withIndex()) {
+                if (i > 0) Thread.sleep(5000) // be gentle with the free server
                 runOnUiThread { show(k, "Descargando…") }
-                val n = CourseStore.download(this, k.id, k.centre, k.radius)
+                val r = CourseStore.download(this, k.id, k.centre, k.radius)
                 runOnUiThread {
                     when {
-                        n == null -> show(k, "Sin conexión, reintentá")
-                        n == 0 -> show(k, "Sin hoyos en OpenStreetMap")
+                        r.holes == null -> show(k, "${r.error}. Tocá para reintentar")
+                        r.holes == 0 -> show(k, "Sin hoyos en OpenStreetMap")
                         else -> show(k, null)
                     }
                 }

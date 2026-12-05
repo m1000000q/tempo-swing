@@ -1,70 +1,101 @@
 package golf.tempo
 
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sqrt
 
-data class Swing(val backMs: Int, val downMs: Int, val peakDps: Int) {
+/**
+ * One measured swing.
+ * @param topClear the top was found where the forearm's rotation reverses (true) or only as the
+ *   slowest moment of the transition (false, less precise).
+ * @param impactByAccel impact was found as the strike in the accelerometer (true) or as the peak
+ *   rotation speed (false, e.g. a practice swing without ball).
+ */
+data class Swing(
+    val backMs: Int, val downMs: Int, val peakDps: Int,
+    val topClear: Boolean = true, val impactByAccel: Boolean = false,
+) {
     val ratio: Double get() = backMs.toDouble() / downMs
 }
 
+/** A movement that started like a swing but was discarded, with what was measured anyway. */
+data class Rejected(val reason: String, val backMs: Int?, val downMs: Int?, val peakDps: Int)
+
 enum class Phase { ADDRESS, READY, SWING, COOLDOWN }
 
+/** Thresholds the player can tune in calibration. */
+data class DetectorConfig(val stillDps: Double = 15.0, val minPeakDps: Double = 400.0)
+
 /**
- * Detects a golf swing from gyroscope magnitude (deg/s) and measures its tempo.
- * address (still) -> takeaway -> top (slowest point before the downswing) -> impact (peak speed).
+ * Detects a golf swing from the watch's gyroscope (deg/s, 3 axes) and accelerometer (m/s², 3 axes).
+ *
+ * address (still) -> takeaway -> top -> impact:
+ *  - takeaway: first movement after stillness, walked back to where it really began;
+ *  - impact: peak rotation speed, refined to the strike in the accelerometer when there is one;
+ *  - top: the forearm rotates mostly about one axis on the way up; projecting the gyroscope on that
+ *    axis gives a signal that is positive going up and negative coming down, and the top is where
+ *    it crosses zero. If there is no clean crossing it falls back to the slowest moment.
  * Pure Kotlin so it can be unit-tested without a device.
  */
 class SwingDetector(
+    var config: DetectorConfig = DetectorConfig(),
     private val onPhase: (Phase) -> Unit = {},
     private val onSwing: (Swing) -> Unit = {},
-    private val onReject: (String) -> Unit = {},
+    private val onReject: (Rejected) -> Unit = {},
 ) {
-    companion object {
-        const val STILL = 15.0      // deg/s: below this the arm counts as still
-        const val START = 40.0      // deg/s: above this the takeaway has started
-        const val BACKTRACK = 12.0  // deg/s: walk back to here to find the real start
-        const val MIN_PEAK = 400.0  // deg/s: a real swing reaches at least this
-        const val STILL_MS = 600.0
-        const val SMOOTH_MS = 20.0
+    private class S(val t: Double, val x: Double, val y: Double, val z: Double) {
+        val m = sqrt(x * x + y * y + z * z)
     }
 
     var phase = Phase.ADDRESS
         private set
-    private val buf = ArrayDeque<DoubleArray>()
-    private var rec = ArrayList<DoubleArray>()
+    /** Raw samples of the last analysed movement: t, gx, gy, gz (gyro) — for calibration export. */
+    var lastRaw: List<DoubleArray> = emptyList()
+        private set
+    private val buf = ArrayDeque<S>()
+    private val acc = ArrayDeque<DoubleArray>() // t, |a|
+    private var rec = ArrayList<S>()
     private var stillT = -1.0
     private var lowT = -1.0
     private var peak = 0.0
     private var peakT = 0.0
     private var coolUntil = 0.0
 
-    fun reset() { phase = Phase.ADDRESS; stillT = -1.0; buf.clear(); onPhase(phase) }
+    fun reset() { phase = Phase.ADDRESS; stillT = -1.0; buf.clear(); acc.clear(); onPhase(phase) }
 
     private fun set(p: Phase) { if (p != phase) { phase = p; onPhase(p) } }
 
-    fun feed(t: Double, g: Double) {
-        buf.addLast(doubleArrayOf(t, g))
-        while (buf.isNotEmpty() && t - buf.first()[0] > 1000) buf.removeFirst()
+    fun feedAccel(t: Double, x: Double, y: Double, z: Double) {
+        acc.addLast(doubleArrayOf(t, sqrt(x * x + y * y + z * z)))
+        while (acc.isNotEmpty() && t - acc.first()[0] > 6000) acc.removeFirst()
+    }
+
+    /** Gyroscope sample in deg/s. Also accepts a magnitude only (x = magnitude, y = z = 0). */
+    fun feed(t: Double, x: Double, y: Double = 0.0, z: Double = 0.0) {
+        val s = S(t, x, y, z); val g = s.m
+        buf.addLast(s)
+        while (buf.isNotEmpty() && t - buf.first().t > 1000) buf.removeFirst()
         when (phase) {
             Phase.COOLDOWN -> if (t > coolUntil) { stillT = -1.0; set(Phase.ADDRESS) }
             Phase.ADDRESS -> {
-                if (g < STILL) {
+                if (g < config.stillDps) {
                     if (stillT < 0) stillT = t
-                    if (t - stillT >= STILL_MS) set(Phase.READY)
+                    if (t - stillT >= 600) set(Phase.READY)
                 } else stillT = -1.0
             }
-            Phase.READY -> if (g > START) {
+            Phase.READY -> if (g > max(40.0, config.stillDps * 2.5)) {
                 var i = buf.size - 1
-                while (i > 0 && buf[i][1] >= BACKTRACK && t - buf[i][0] < 400) i--
+                while (i > 0 && buf[i].m >= config.stillDps * 0.8 && t - buf[i].t < 400) i--
                 rec = ArrayList(buf.toList().subList(i, buf.size))
                 peak = 0.0; lowT = -1.0
                 set(Phase.SWING)
             }
             Phase.SWING -> {
-                rec.add(doubleArrayOf(t, g))
+                rec.add(s)
                 if (g > peak) { peak = g; peakT = t }
-                val dur = t - rec[0][0]
-                if (peak < MIN_PEAK) { // waggle or fidget, not a swing
-                    if (g < STILL) { if (lowT < 0) lowT = t; if (t - lowT > 800) set(Phase.READY) } else lowT = -1.0
+                val dur = t - rec[0].t
+                if (peak < config.minPeakDps) { // waggle, fidget or a short practice move
+                    if (g < config.stillDps) { if (lowT < 0) lowT = t; if (t - lowT > 800) set(Phase.READY) } else lowT = -1.0
                     if (dur > 3000) { stillT = -1.0; set(Phase.ADDRESS) }
                     return
                 }
@@ -78,41 +109,93 @@ class SwingDetector(
         }
     }
 
-    private fun analyze(r: List<DoubleArray>) {
-        val n = r.size
-        val t = DoubleArray(n) { r[it][0] }
-        val s = DoubleArray(n)
+    private fun smooth(r: List<S>, f: (S) -> Double, ms: Double = 20.0): DoubleArray {
+        val n = r.size; val out = DoubleArray(n)
         var lo = 0; var hi = 0; var sum = 0.0
-        for (i in 0 until n) { // centred moving average over ±SMOOTH_MS
-            while (hi < n && t[hi] <= t[i] + SMOOTH_MS) { sum += r[hi][1]; hi++ }
-            while (t[lo] < t[i] - SMOOTH_MS) { sum -= r[lo][1]; lo++ }
-            s[i] = sum / (hi - lo)
+        for (i in 0 until n) {
+            while (hi < n && r[hi].t <= r[i].t + ms) { sum += f(r[hi]); hi++ }
+            while (r[lo].t < r[i].t - ms) { sum -= f(r[lo]); lo++ }
+            out[i] = sum / (hi - lo)
         }
-        var mx = 0.0
-        for (v in s) mx = max(mx, v)
-        val imp = s.indexOfFirst { it >= 0.97 * mx }
-        val t0 = t[0]; val tI = t[imp]
-        var top = -1; var mn = Double.MAX_VALUE
+        return out
+    }
+
+    private fun analyze(r: List<S>) {
+        lastRaw = r.map { doubleArrayOf(it.t, it.x, it.y, it.z) }
+        val n = r.size
+        val t = DoubleArray(n) { r[it].t }
+        val mag = smooth(r, { it.m })
+        val peakDps = r.maxOf { it.m }.toInt()
+        val t0 = t[0]
+
+        // Impact: peak rotation speed on a lightly smoothed signal (if the gyro saturates, the first
+        // sample of the flat top) ...
+        val fine = smooth(r, { it.m }, 7.0)
+        var imp = 0
+        for (i in fine.indices) if (fine[i] > fine[imp]) imp = i
+        var tI = t[imp]
+        // ... refined to the strike: the sharpest jump of |a| from 80 ms before to 40 ms after.
+        var byAccel = false
+        val a = acc.filter { it[0] >= tI - 80 && it[0] <= tI + 40 }
+        if (a.size >= 4) {
+            val jerks = a.zipWithNext().map { (p, q) -> abs(q[1] - p[1]) / max(1.0, q[0] - p[0]) to q[0] }
+            val best = jerks.maxBy { it.first }
+            val typical = jerks.map { it.first }.sorted()[jerks.size / 2]
+            if (best.first > 3 * typical && best.first > 0.5) { tI = best.second; byAccel = true }
+        }
+
+        // Rough top: slowest moment between 30% of the way and 80 ms before impact.
+        var rough = -1; var mn = Double.MAX_VALUE
         for (i in 0 until imp) {
             if (t[i] < t0 + 0.3 * (tI - t0) || t[i] > tI - 80) continue
-            if (s[i] < mn) { mn = s[i]; top = i }
+            if (mag[i] < mn) { mn = mag[i]; rough = i }
         }
-        if (top < 0) { onReject("No reconocí el swing"); return }
-        val back = t[top] - t0
-        val down = tI - t[top]
-        if (back < 350 || back > 2000 || down < 120 || down > 700) { onReject("No parece un swing completo"); return }
-        onSwing(Swing(back.toInt(), down.toInt(), r.maxOf { it[1] }.toInt()))
+        if (rough < 0) { onReject(Rejected("No encontré el top", null, null, peakDps)); return }
+
+        // Precise top: zero crossing of the rotation projected on the backswing's main axis.
+        var ax = 0.0; var ay = 0.0; var az = 0.0
+        for (i in 0..rough) { ax += r[i].x; ay += r[i].y; az += r[i].z }
+        val al = sqrt(ax * ax + ay * ay + az * az)
+        var tTop = t[rough]; var clear = false
+        if (al > 1e-6) {
+            val w = smooth(r, { (it.x * ax + it.y * ay + it.z * az) / al })
+            var bp = 0
+            for (i in 0..rough) if (w[i] > w[bp]) bp = i
+            for (i in bp + 1 until imp) {
+                if (w[i - 1] > 0 && w[i] <= 0) {
+                    val tc = t[i - 1] + (t[i] - t[i - 1]) * w[i - 1] / (w[i - 1] - w[i])
+                    if (abs(tc - t[rough]) <= 150 && tc < tI - 60) { tTop = tc; clear = true }
+                    break
+                }
+            }
+        }
+
+        val back = tTop - t0
+        val down = tI - tTop
+        when {
+            back < 350 -> onReject(Rejected("Subida muy corta", back.toInt(), down.toInt(), peakDps))
+            back > 2000 -> onReject(Rejected("Subida muy larga", back.toInt(), down.toInt(), peakDps))
+            down < 120 -> onReject(Rejected("Bajada muy corta", back.toInt(), down.toInt(), peakDps))
+            down > 700 -> onReject(Rejected("Bajada muy larga", back.toInt(), down.toInt(), peakDps))
+            else -> onSwing(Swing(back.toInt(), down.toInt(), peakDps, clear, byAccel))
+        }
     }
 }
 
-/** Short verdict for a small screen. Target backswing in ms (24/8 tempo = 800). */
-fun verdict(sw: Swing, targetBackMs: Int = 800): String {
-    val q = sw.ratio
-    return when {
-        q in 2.7..3.3 -> "Ratio de tour"
-        q < 2.7 && sw.backMs < targetBackMs * 0.85 -> "Subida apurada"
-        q < 2.7 -> "Bajada sin aceleración"
-        sw.backMs > targetBackMs * 1.2 -> "Subida lenta o pausa arriba"
-        else -> "Bajada muy brusca"
-    }
+/** Where a ratio falls against the player's range. */
+enum class Band { GOOD, NEAR, FAST_DOWN, SLOW_DOWN }
+
+fun band(ratio: Double, min: Double, max: Double, margin: Double = 0.2): Band = when {
+    ratio > max -> Band.FAST_DOWN   // downswing short compared to the backswing
+    ratio < min -> Band.SLOW_DOWN   // downswing long compared to the backswing (or rushed backswing)
+    ratio < min + margin || ratio > max - margin -> Band.NEAR
+    else -> Band.GOOD
+}
+
+/** Short verdict for a small screen. */
+fun verdict(sw: Swing, min: Double = 2.5, max: Double = 3.5): String = when (band(sw.ratio, min, max)) {
+    Band.GOOD -> "Buen ritmo"
+    Band.NEAR -> "Cerca del límite"
+    Band.FAST_DOWN -> if (sw.backMs > 1100) "Subida lenta o pausa arriba" else "Bajada demasiado rápida"
+    Band.SLOW_DOWN -> if (sw.backMs < 650) "Subida apurada" else "Bajada demasiado lenta"
 }

@@ -134,6 +134,6 @@ fun parseCourse(json: String): Course {
 fun overpassQuery(p: LatLon, radius: Int = 2500): String = """
 [out:json][timeout:40];
 (way["golf"~"^(hole|green|bunker|water_hazard|lateral_water_hazard)$"](around:$radius,${p.lat},${p.lon});
- way["natural"="water"](around:$radius,${p.lat},${p.lon}););
+ way["natural"="water"](around:${minOf(radius, 1500)},${p.lat},${p.lon}););
 out geom tags;
 """.trimIndent()
