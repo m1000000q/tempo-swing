@@ -94,7 +94,7 @@ class TempoActivity : Activity(), SensorEventListener {
             listOf(status, ratio, verdictTv, times, session).forEach { addView(it) }
             if (calibrate) { addView(calList); addThresholdControls(this) }
             setOnClickListener { toggle() }
-            if (!calibrate) setOnLongClickListener { swings.clear(); settings.saveSwings(swings); rejectedCount = 0; showSession(); buzz(longArrayOf(0, 80)); true }
+            if (!calibrate) setOnLongClickListener { swings.clear(); settings.saveSwings(swings, this@TempoActivity); rejectedCount = 0; showSession(); buzz(longArrayOf(0, 80)); true }
         }
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); isVerticalScrollBarEnabled = false; addView(col) })
         showSession()
@@ -167,8 +167,9 @@ class TempoActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun onSwing(sw: Swing) {
-        saveRaw()
+    private fun onSwing(found: Swing) {
+        val sw = found.copy(ts = System.currentTimeMillis())
+        saveRaw(sw.ts, null)
         val b = band(sw.ratio, settings.minRatio, settings.maxRatio)
         ratio.text = String.format(es, "%.1f : 1", sw.ratio)
         ratio.setTextColor(when (b) { Band.GOOD -> green; Band.NEAR -> yellow; else -> red })
@@ -186,13 +187,13 @@ class TempoActivity : Activity(), SensorEventListener {
                 if (sw.topClear) "claro" else "dudoso", if (sw.impactByAccel) "golpe" else "giro"))
             showCal()
         } else {
-            swings.add(sw); settings.saveSwings(swings)
+            swings.add(sw); settings.saveSwings(swings, this)
         }
         showSession()
     }
 
     private fun onReject(rj: Rejected) {
-        saveRaw()
+        saveRaw(System.currentTimeMillis(), rj.reason)
         rejectedCount++
         // The big numbers belong to the previous swing: grey them out so they are not misread.
         ratio.setTextColor(Color.rgb(90, 90, 90))
@@ -233,13 +234,16 @@ class TempoActivity : Activity(), SensorEventListener {
         session.text = String.format(es, "%d swings · prom %.1f:1%s", swings.size, avg, extra)
     }
 
-    /** Keeps the raw gyro of the last 30 movements on the watch to tune detection later. */
-    private fun saveRaw() {
+    /** Keeps the raw gyro of the last 30 movements on the watch, and sends each one to the phone. */
+    private fun saveRaw(ts: Long, rejectedReason: String?) {
         try {
+            val csv = "t_ms,gx,gy,gz\n" + detector.lastRaw.joinToString("\n") { r -> r.joinToString(",") { String.format(Locale.US, "%.2f", it) } }
             val dir = File(filesDir, "raw").apply { mkdirs() }
-            File(dir, "${System.currentTimeMillis()}.csv").writeText(
-                "t_ms,gx,gy,gz\n" + detector.lastRaw.joinToString("\n") { r -> r.joinToString(",") { String.format(Locale.US, "%.2f", it) } })
-            dir.listFiles()?.sortedBy { it.name }?.dropLast(30)?.forEach { it.delete() }
+            File(dir, "$ts.csv").writeText(csv)
+            dir.listFiles()?.sortedBy { it.name }?.dropLast(30)?.forEach { f ->
+                f.delete(); f.nameWithoutExtension.toLongOrNull()?.let { PhoneSync.deleteRaw(this, it) }
+            }
+            PhoneSync.pushRaw(this, ts, csv, rejectedReason)
         } catch (_: Exception) {}
     }
 

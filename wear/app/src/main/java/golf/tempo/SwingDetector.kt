@@ -14,6 +14,8 @@ import kotlin.math.sqrt
 data class Swing(
     val backMs: Int, val downMs: Int, val peakDps: Int,
     val topClear: Boolean = true, val impactByAccel: Boolean = false,
+    /** When it was hit (epoch ms); links the swing to its raw sensor data. 0 = unknown. */
+    val ts: Long = 0,
 ) {
     val ratio: Double get() = backMs.toDouble() / downMs
 }

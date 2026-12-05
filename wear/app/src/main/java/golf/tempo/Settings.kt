@@ -28,13 +28,13 @@ class Settings(ctx: Context) {
     fun swings(): MutableList<Swing> =
         (p.getString("swings", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {
             val f = it.split(",")
-            try { Swing(f[0].toInt(), f[1].toInt(), f[2].toInt(), f.getOrNull(3) != "0", f.getOrNull(4) == "1") } catch (_: Exception) { null }
+            try { Swing(f[0].toInt(), f[1].toInt(), f[2].toInt(), f.getOrNull(3) != "0", f.getOrNull(4) == "1", f.getOrNull(5)?.toLongOrNull() ?: 0) } catch (_: Exception) { null }
         }.toMutableList()
 
-    fun saveSwings(list: List<Swing>) {
-        p.edit().putString("swings", list.takeLast(200).joinToString(";") {
-            "${it.backMs},${it.downMs},${it.peakDps},${if (it.topClear) 1 else 0},${if (it.impactByAccel) 1 else 0}"
-        }).apply()
+    fun saveSwings(list: List<Swing>, ctx: Context? = null) {
+        val text = encodeSwings(list.takeLast(200))
+        p.edit().putString("swings", text).apply()
+        ctx?.let { PhoneSync.pushSwings(it, text, minRatio, maxRatio) }
     }
 
     /** One-time move of the swings saved by versions up to 0.5. */
@@ -43,4 +43,9 @@ class Settings(ctx: Context) {
         val old = ctx.getSharedPreferences("TempoActivity", Context.MODE_PRIVATE).getString("s", "") ?: ""
         if (old.isNotBlank()) p.edit().putString("swings", old.split(";").filter { it.isNotBlank() }.joinToString(";") { "$it,0,0" }).apply()
     }
+}
+
+/** Same text format on watch and phone: back,down,peak,topClear,impactByAccel,ts;... */
+fun encodeSwings(list: List<Swing>) = list.joinToString(";") {
+    "${it.backMs},${it.downMs},${it.peakDps},${if (it.topClear) 1 else 0},${if (it.impactByAccel) 1 else 0},${it.ts}"
 }

@@ -16,6 +16,7 @@ class HistoryActivity : Activity() {
         super.onCreate(savedInstanceState)
         val s = Settings(this).also { it.migrate(this) }
         val swings = s.swings()
+        PhoneSync.pushSwings(this, encodeSwings(swings), s.minRatio, s.maxRatio) // make sure the phone has them
         val es = Locale("es", "ES")
         val w = resources.displayMetrics.widthPixels
         val col = LinearLayout(this).apply {
