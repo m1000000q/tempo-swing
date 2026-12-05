@@ -35,6 +35,7 @@ class GpsActivity : Activity(), LocationListener {
     private lateinit var fbTv: TextView
     private lateinit var hazTv: TextView
     private lateinit var shotTv: TextView
+    private lateinit var assignTv: TextView
     private lateinit var statusTv: TextView
 
     private var course: Course? = null
@@ -75,6 +76,7 @@ class GpsActivity : Activity(), LocationListener {
         hazTv = tv(13f, flag)
         shotTv = tv(13f, Color.WHITE).apply { text = "Tocá abajo: medir golpe" }
         statusTv = tv(11f, grey)
+        assignTv = tv(13f, flag, true).apply { setPadding(0, 6, 0, 6); setOnClickListener { assignGreen() } }
 
         // Left / right halves of the hole row change hole.
         val prev = tv(22f, grey, true).apply { text = "‹"; setPadding(24, 0, 24, 0); setOnClickListener { step(-1) } }
@@ -90,7 +92,7 @@ class GpsActivity : Activity(), LocationListener {
             setBackgroundColor(Color.BLACK)
             val pad = (resources.displayMetrics.widthPixels * 0.1).toInt()
             setPadding(pad, pad / 2, pad, pad / 2)
-            listOf(holeRow, centreTv, fbTv, hazTv, shotTv, statusTv).forEach { addView(it) }
+            listOf(holeRow, centreTv, fbTv, hazTv, assignTv, shotTv, statusTv).forEach { addView(it) }
             setOnLongClickListener { course = null; here?.let { load(it) }; true }
         }
         setContentView(root)
@@ -170,10 +172,21 @@ class GpsActivity : Activity(), LocationListener {
 
     private fun step(d: Int) {
         val c = course ?: return
-        val refs = c.holes.map { it.ref }.distinct().sorted()
-        if (refs.isEmpty()) return
+        val pos = here
+        val near = if (pos == null) c.holes else c.holes.filter { dist(pos, it.pin) < 1500 }
+        // Courses whose holes are not in the map (only greens): offer 1-18 so the player can assign them.
+        val refs = near.filter { !it.assignedByPlayer }.map { it.ref }.distinct().sorted().ifEmpty { (1..18).toList() }
         val i = refs.indexOf(holeRef).let { if (it < 0) 0 else it }
         holeRef = refs[(i + d + refs.size) % refs.size]
+        render()
+    }
+
+    private fun assignGreen() {
+        val p = here ?: return; val c = course ?: return
+        val g = greenAt(c.greens, p) ?: return
+        Settings(this).assignGreen(holeRef, g.centre)
+        course = CourseStore.loadAll(this)
+        try { @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator).vibrate(android.os.VibrationEffect.createOneShot(120, 255)) } catch (_: Exception) {}
         render()
     }
 
@@ -189,16 +202,27 @@ class GpsActivity : Activity(), LocationListener {
             p == null -> "Buscando ubicación… ${secs}s\nSatélites $satsUsed/$satsSeen"
             age > 15 -> "Sin señal hace ${age}s · sat $satsUsed/$satsSeen"
             course == null -> "Sin datos del campo"
-            course!!.holes.isEmpty() -> "Campo sin hoyos en OpenStreetMap"
+            course!!.holes.isEmpty() && course!!.greens.isEmpty() -> "Campo sin datos en OpenStreetMap"
             else -> "±${accuracy.toInt()} m · $source · © OSM"
         }
         val h = course?.let { c -> p?.let { pos -> c.holes.filter { it.ref == holeRef }.minByOrNull { dist(pos, it.pin) } } }
         holeTv.text = if (h == null) "Hoyo –" else "Hoyo ${h.ref}" + (h.par?.let { " · Par $it" } ?: "")
-        val far = if (p == null) null else course?.holes?.minOfOrNull { dist(p, it.pin) }?.takeIf { it > 1500 }
+        val c0 = course
+        val far = if (p == null || c0 == null) null else
+            (c0.holes.map { dist(p, it.pin) } + c0.greens.map { dist(p, it.centre) }).minOrNull()?.takeIf { it > 1500 }
+        val onGreen = if (p == null || c0 == null) null else greenAt(c0.greens, p)
+        assignTv.text = if (far == null && onGreen != null && onGreen !== h?.green && c0!!.holes.none { !it.assignedByPlayer && it.green === onGreen })
+            "Tocá: este green es el $holeRef" else ""
         if (far != null) {
             holeTv.text = "Lejos del campo"
             centreTv.text = String.format(java.util.Locale("es", "ES"), "%.1f km", far / 1000)
             fbTv.text = "al green más cercano"; hazTv.text = ""
+        } else if (h == null && p != null && c0 != null && c0.greens.isNotEmpty()) {
+            // Hole not known here yet: distance to the nearest green, and a hint to assign it.
+            val g = c0.greens.minBy { dist(p, it.centre) }
+            centreTv.text = "${dist(p, g.centre).toInt()}"
+            fbTv.text = "green más cercano"
+            hazTv.text = "Hoyo $holeRef sin datos: parate en su green y asignalo"
         } else if (h == null || p == null) { centreTv.text = "–"; fbTv.text = ""; hazTv.text = "" }
         else {
             val y = yardage(h, p)
@@ -212,7 +236,7 @@ class GpsActivity : Activity(), LocationListener {
 
     // --- course data: downloaded courses first, else fetch around the player ---
     private fun stored(p: LatLon): Course? =
-        CourseStore.loadAll(this).takeIf { c -> c.holes.any { dist(p, it.pin) < 3000 } }
+        CourseStore.loadAll(this).takeIf { c -> c.holes.any { dist(p, it.pin) < 3000 } || c.greens.any { dist(p, it.centre) < 3000 } }
 
     private fun load(p: LatLon) {
         loading = true; render()

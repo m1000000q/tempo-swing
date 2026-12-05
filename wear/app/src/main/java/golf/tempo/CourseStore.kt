@@ -11,10 +11,11 @@ import java.net.UnknownHostException
 /** A course the player can download at home, before going to play. */
 data class KnownCourse(val id: String, val name: String, val centre: LatLon, val radius: Int)
 
+// Centres taken from the courses' outlines in OpenStreetMap.
 val KNOWN_COURSES = listOf(
-    KnownCourse("cng", "Centro Nacional", LatLon(40.4970, -3.7270), 2000),
-    KnownCourse("olivar", "Olivar de la Hinojosa", LatLon(40.4630, -3.6170), 2000),
-    KnownCourse("barberan", "Barberán y Collar", LatLon(40.3700, -3.7800), 2500),
+    KnownCourse("cng", "Centro Nacional", LatLon(40.4866, -3.7373), 1500),
+    KnownCourse("olivar", "Olivar de la Hinojosa", LatLon(40.4663, -3.6028), 1500),
+    KnownCourse("barberan", "Barberán y Collar", LatLon(40.3693, -3.7988), 1500),
 )
 
 /** Course data from OpenStreetMap (via Overpass), kept as files on the watch so play works offline. */
@@ -34,16 +35,25 @@ object CourseStore {
         return Result(holes, null)
     }
 
-    fun holesIn(ctx: Context, id: String): Int? = try {
-        file(ctx, id).takeIf { it.exists() }?.let { parseCourse(it.readText()).holes.size }
+    /** Course data shipped inside the app (assets/courses/<id>.json), so it works without downloading. */
+    private fun bundled(ctx: Context, id: String): String? =
+        try { ctx.assets.open("courses/$id.json").bufferedReader().readText() } catch (_: Exception) { null }
+
+    private fun text(ctx: Context, id: String): String? =
+        file(ctx, id).takeIf { it.exists() }?.readText() ?: bundled(ctx, id)
+
+    /** Holes and greens of a course (downloaded copy first, else the one in the app). */
+    fun summary(ctx: Context, id: String): Pair<Int, Int>? = try {
+        text(ctx, id)?.let { parseCourse(it).let { c -> c.holes.size to c.greens.size } }
     } catch (_: Exception) { null }
 
-    /** Every stored course merged; holes from different courses are told apart by distance. */
+    /** Every course (bundled and downloaded) merged; holes of different courses are told apart by distance. */
     fun loadAll(ctx: Context): Course {
-        val holes = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty().flatMap { f ->
-            try { parseCourse(f.readText()).holes } catch (_: Exception) { emptyList() }
-        }
-        return Course(holes.sortedBy { it.ref })
+        val ids = (ctx.assets.list("courses").orEmpty().map { it.removeSuffix(".json") } +
+            dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty().map { it.nameWithoutExtension }).distinct()
+        val parts = ids.mapNotNull { id -> try { text(ctx, id)?.let { parseCourse(it) } } catch (_: Exception) { null } }
+        val base = Course(parts.flatMap { it.holes }.sortedBy { it.ref }, parts.flatMap { it.greens })
+        return withAssignedGreens(base, Settings(ctx).assignedGreens())
     }
 
     /**

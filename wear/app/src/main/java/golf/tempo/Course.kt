@@ -28,9 +28,11 @@ class Hole(val ref: Int, val par: Int?, val line: List<LatLon>) {
     val pin get() = line.last()
     var green: Area? = null
     val hazards = ArrayList<Area>()
+    /** Hole made from a green the player assigned (no fairway line in the map). */
+    var assignedByPlayer = false
 }
 
-class Course(val holes: List<Hole>) {
+class Course(val holes: List<Hole>, val greens: List<Area> = emptyList()) {
     fun hole(ref: Int) = holes.firstOrNull { it.ref == ref }
     /** With several courses stored, the hole with that number closest to the player. */
     fun hole(ref: Int, near: LatLon) = holes.filter { it.ref == ref }.minByOrNull { dist(near, it.pin) }
@@ -128,7 +130,7 @@ fun parseCourse(json: String): Course {
         for (a in hazards) if (a.poly.any { p -> h.line.zipWithNext().any { (x, y) -> segDist(p, x, y) < 35 } }) h.hazards.add(a)
     }
     // A course can have several loops sharing numbers (e.g. 18 + 9): keep the closest set per number later.
-    return Course(holes.sortedBy { it.ref })
+    return Course(holes.sortedBy { it.ref }, greens)
 }
 
 fun overpassQuery(p: LatLon, radius: Int = 2500): String = """
@@ -137,3 +139,33 @@ fun overpassQuery(p: LatLon, radius: Int = 2500): String = """
  way["natural"="water"](around:${minOf(radius, 1500)},${p.lat},${p.lon}););
 out geom tags;
 """.trimIndent()
+
+/** Green that contains p, or failing that the closest one whose centre is within maxM metres. */
+fun greenAt(greens: List<Area>, p: LatLon, maxM: Double = 12.0): Area? =
+    greens.firstOrNull { insidePoly(p, it.poly) } ?: greens.minByOrNull { dist(p, it.centre) }?.takeIf { dist(p, it.centre) <= maxM }
+
+fun insidePoly(p: LatLon, poly: List<LatLon>): Boolean {
+    var c = false; var j = poly.size - 1
+    for (i in poly.indices) {
+        val a = poly[i]; val b = poly[j]
+        if ((a.lat > p.lat) != (b.lat > p.lat) && p.lon < (b.lon - a.lon) * (p.lat - a.lat) / (b.lat - a.lat) + a.lon) c = !c
+        j = i
+    }
+    return c
+}
+
+/**
+ * Holes the player taught the app on courses whose holes are not drawn in OpenStreetMap:
+ * "standing on this green, it is hole N". Saved as the green's centre; turned back into a hole
+ * (green only, no fairway line) whenever that green is in the loaded data.
+ */
+fun withAssignedGreens(c: Course, assigned: Map<Int, List<LatLon>>): Course {
+    val extra = ArrayList<Hole>()
+    for ((ref, points) in assigned) for (pt in points) {
+        val g = c.greens.minByOrNull { dist(pt, it.centre) }?.takeIf { dist(pt, it.centre) < 25 } ?: continue
+        // a real hole with this number already ends on this green: nothing to add
+        if (c.holes.any { it.ref == ref && it.green === g }) continue
+        extra.add(Hole(ref, null, listOf(g.centre, g.centre)).also { it.green = g; it.assignedByPlayer = true })
+    }
+    return if (extra.isEmpty()) c else Course((c.holes + extra).sortedBy { it.ref }, c.greens)
+}

@@ -25,6 +25,20 @@ class Settings(ctx: Context) {
 
     val detector get() = DetectorConfig(stillDps, minPeakDps)
 
+    /** Greens the player assigned to hole numbers: "ref:lat,lon;..." */
+    fun assignedGreens(): Map<Int, List<LatLon>> =
+        (p.getString("greens", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {
+            try { val (r, ll) = it.split(":"); val (a, b) = ll.split(","); r.toInt() to LatLon(a.toDouble(), b.toDouble()) } catch (_: Exception) { null }
+        }.groupBy({ it.first }, { it.second })
+
+    /** Assigns the green centred at c to hole ref (replacing an earlier assignment of that green). */
+    fun assignGreen(ref: Int, c: LatLon) {
+        val keep = (p.getString("greens", "") ?: "").split(";").filter { it.isNotBlank() }.filter { e ->
+            try { val (a, b) = e.substringAfter(":").split(","); dist(LatLon(a.toDouble(), b.toDouble()), c) > 5 } catch (_: Exception) { false }
+        }
+        p.edit().putString("greens", (keep + "$ref:${c.lat},${c.lon}").joinToString(";")).apply()
+    }
+
     fun swings(): MutableList<Swing> =
         (p.getString("swings", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {
             val f = it.split(",")

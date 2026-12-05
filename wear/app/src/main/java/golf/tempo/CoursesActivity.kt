@@ -29,7 +29,7 @@ class CoursesActivity : Activity() {
         }
         list.addView(TextView(this).apply { text = "Campos"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD) })
-        list.addView(TextView(this).apply { text = "Tocá uno para descargarlo"; textSize = 12f; setTextColor(grey); gravity = Gravity.CENTER })
+        list.addView(TextView(this).apply { text = "Vienen incluidos. Tocá uno para actualizarlo"; textSize = 12f; setTextColor(grey); gravity = Gravity.CENTER })
         for (k in KNOWN_COURSES) {
             val row = TextView(this).apply {
                 textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
@@ -41,7 +41,7 @@ class CoursesActivity : Activity() {
             rows[k.id] = row; list.addView(row)
         }
         list.addView(TextView(this).apply {
-            text = "Descargar todos"; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            text = "Actualizar todos"; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             background = GradientDrawable().apply { setColor(Color.rgb(10, 107, 52)); cornerRadius = 22 * d }
             setPadding(0, (12 * d).toInt(), 0, (12 * d).toInt())
@@ -55,9 +55,14 @@ class CoursesActivity : Activity() {
 
     private fun show(k: KnownCourse, msg: String?) {
         val row = rows[k.id] ?: return
-        val n = CourseStore.holesIn(this, k.id)
-        row.text = k.name + "\n" + (msg ?: if (n == null) "Sin descargar" else "✓ $n hoyos")
-        row.setTextColor(if (msg == null && n != null && n > 0) green else Color.WHITE)
+        val sum = CourseStore.summary(this, k.id)
+        val line = when {
+            sum == null -> "Sin datos"
+            sum.first > 0 -> "✓ ${sum.first} hoyos"
+            else -> "${sum.second} greens, hoyos sin numerar:\nmarcalos en Distancias"
+        }
+        row.text = k.name + "\n" + (msg ?: line)
+        row.setTextColor(if (msg == null && sum != null && sum.first > 0) green else Color.WHITE)
     }
 
     private fun download(ks: List<KnownCourse>) {
