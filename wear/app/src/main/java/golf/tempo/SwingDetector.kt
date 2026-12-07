@@ -26,7 +26,7 @@ data class Rejected(val reason: String, val backMs: Int?, val downMs: Int?, val 
 enum class Phase { ADDRESS, READY, SWING, COOLDOWN }
 
 /** Thresholds the player can tune in calibration. */
-data class DetectorConfig(val stillDps: Double = 15.0, val minPeakDps: Double = 400.0)
+data class DetectorConfig(val stillDps: Double = 15.0, val minPeakDps: Double = 650.0)
 
 /**
  * Detects a golf swing from the watch's gyroscope (deg/s, 3 axes) and accelerometer (m/s², 3 axes).
@@ -128,7 +128,6 @@ class SwingDetector(
         val t = DoubleArray(n) { r[it].t }
         val mag = smooth(r, { it.m })
         val peakDps = r.maxOf { it.m }.toInt()
-        val t0 = t[0]
 
         // Impact: peak rotation speed on a lightly smoothed signal (if the gyro saturates, the first
         // sample of the flat top) ...
@@ -146,24 +145,33 @@ class SwingDetector(
             if (best.first > 3 * typical && best.first > 0.5) { tI = best.second; byAccel = true }
         }
 
-        // Rough top: slowest moment between 30% of the way and 80 ms before impact.
+        // Rough top: slowest moment 120-700 ms before impact (a downswing never takes longer).
         var rough = -1; var mn = Double.MAX_VALUE
         for (i in 0 until imp) {
-            if (t[i] < t0 + 0.3 * (tI - t0) || t[i] > tI - 80) continue
+            if (t[i] < tI - 700 || t[i] > tI - 120) continue
             if (mag[i] < mn) { mn = mag[i]; rough = i }
         }
         if (rough < 0) { onReject(Rejected("No encontré el top", null, null, peakDps)); return }
 
+        // Takeaway: the backswing is one hump of rotation before the top. Walk back from its peak to
+        // where it began, so a forward press or waggle before the swing does not count as backswing.
+        var bp = rough
+        for (i in 0 until rough) if (t[i] >= t[rough] - 1500 && mag[i] > mag[bp]) bp = i
+        var st = bp
+        while (st > 0 && mag[st] > 0.08 * mag[bp]) st--
+        while (st > 0 && mag[st - 1] <= mag[st] + 1) st--
+        val tStart = t[st]
+
         // Precise top: zero crossing of the rotation projected on the backswing's main axis.
         var ax = 0.0; var ay = 0.0; var az = 0.0
-        for (i in 0..rough) { ax += r[i].x; ay += r[i].y; az += r[i].z }
+        for (i in st..rough) { ax += r[i].x; ay += r[i].y; az += r[i].z }
         val al = sqrt(ax * ax + ay * ay + az * az)
         var tTop = t[rough]; var clear = false
         if (al > 1e-6) {
             val w = smooth(r, { (it.x * ax + it.y * ay + it.z * az) / al })
-            var bp = 0
-            for (i in 0..rough) if (w[i] > w[bp]) bp = i
-            for (i in bp + 1 until imp) {
+            var wp = st
+            for (i in st..rough) if (w[i] > w[wp]) wp = i
+            for (i in wp + 1 until imp) {
                 if (w[i - 1] > 0 && w[i] <= 0) {
                     val tc = t[i - 1] + (t[i] - t[i - 1]) * w[i - 1] / (w[i - 1] - w[i])
                     if (abs(tc - t[rough]) <= 150 && tc < tI - 60) { tTop = tc; clear = true }
@@ -172,13 +180,13 @@ class SwingDetector(
             }
         }
 
-        val back = tTop - t0
+        val back = tTop - tStart
         val down = tI - tTop
         when {
             back < 350 -> onReject(Rejected("Subida muy corta", back.toInt(), down.toInt(), peakDps))
             back > 2000 -> onReject(Rejected("Subida muy larga", back.toInt(), down.toInt(), peakDps))
             down < 120 -> onReject(Rejected("Bajada muy corta", back.toInt(), down.toInt(), peakDps))
-            down > 700 -> onReject(Rejected("Bajada muy larga", back.toInt(), down.toInt(), peakDps))
+            down > 600 -> onReject(Rejected("Bajada muy larga", back.toInt(), down.toInt(), peakDps))
             else -> onSwing(Swing(back.toInt(), down.toInt(), peakDps, clear, byAccel))
         }
     }

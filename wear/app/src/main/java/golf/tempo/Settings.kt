@@ -20,7 +20,7 @@ class Settings(ctx: Context) {
         get() = p.getFloat("stillDps", 15f).toDouble()
         set(v) { p.edit().putFloat("stillDps", v.toFloat()).apply() }
     var minPeakDps: Double
-        get() = p.getFloat("minPeakDps", 400f).toDouble()
+        get() = p.getFloat("minPeakDps", 650f).toDouble()
         set(v) { p.edit().putFloat("minPeakDps", v.toFloat()).apply() }
 
     val detector get() = DetectorConfig(stillDps, minPeakDps)
