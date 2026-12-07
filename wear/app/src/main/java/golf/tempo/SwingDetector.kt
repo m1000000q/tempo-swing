@@ -206,6 +206,34 @@ fun band(ratio: Double, min: Double, max: Double, margin: Double = 0.2): Band = 
 fun verdict(sw: Swing, min: Double = 2.5, max: Double = 3.5): String = when (band(sw.ratio, min, max)) {
     Band.GOOD -> "Buen ritmo"
     Band.NEAR -> "Cerca del límite"
-    Band.FAST_DOWN -> if (sw.backMs > 1100) "Subida lenta o pausa arriba" else "Bajada demasiado rápida"
-    Band.SLOW_DOWN -> if (sw.backMs < 650) "Subida apurada" else "Bajada demasiado lenta"
+    Band.FAST_DOWN -> "Bajada rápida para tu subida"
+    Band.SLOW_DOWN -> "Bajada lenta para tu subida"
 }
+
+/**
+ * Which half of the swing moved the ratio: each time is compared with the player's usual one (median of
+ * earlier swings, at least 5) or, before there are enough, with a typical amateur swing (850 / 300 ms).
+ * Ratio high -> longer backswing or quicker downswing; ratio low -> shorter backswing or slower downswing;
+ * the one that changed more (relative to its usual time) is the cause.
+ */
+data class Cause(val text: String, val deltaMs: Int, val usual: Boolean)
+
+fun cause(sw: Swing, earlier: List<Swing>, min: Double = 2.5, max: Double = 3.5): Cause? {
+    val b = band(sw.ratio, min, max)
+    if (b == Band.GOOD || b == Band.NEAR) return null
+    val recent = earlier.takeLast(20)
+    val usual = recent.size >= 5
+    fun median(v: List<Int>) = v.sorted()[v.size / 2].toDouble()
+    val back0 = if (usual) median(recent.map { it.backMs }) else 850.0
+    val down0 = if (usual) median(recent.map { it.downMs }) else 300.0
+    val db = sw.backMs / back0 - 1; val dd = sw.downMs / down0 - 1
+    val dBack = (sw.backMs - back0).toInt(); val dDown = (sw.downMs - down0).toInt()
+    return if (b == Band.FAST_DOWN) {
+        if (db >= -dd) Cause("Subida lenta", dBack, usual) else Cause("Bajada rápida", dDown, usual)
+    } else {
+        if (-db >= dd) Cause("Subida apurada", dBack, usual) else Cause("Bajada lenta", dDown, usual)
+    }
+}
+
+/** "Subida lenta +180 ms" */
+fun Cause.short() = "$text ${if (deltaMs >= 0) "+" else "−"}${kotlin.math.abs(deltaMs)} ms"

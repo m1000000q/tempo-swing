@@ -28,3 +28,24 @@ fun band(r: Double, min: Double, max: Double) = when {
     r < min + 0.2 || r > max - 0.2 -> Band.NEAR
     else -> Band.GOOD
 }
+
+/**
+ * Which half moved the ratio out of range: each time against the player's usual one (median of the
+ * up to 20 earlier swings, at least 5) or a typical swing (850 / 300 ms). Same rule as on the watch.
+ */
+fun cause(sw: Swing, earlier: List<Swing>, min: Double, max: Double): String? {
+    if (sw.ratio in min..max) return null
+    val recent = earlier.takeLast(20)
+    val usual = recent.size >= 5
+    fun median(v: List<Int>) = v.sorted()[v.size / 2].toDouble()
+    val back0 = if (usual) median(recent.map { it.backMs }) else 850.0
+    val down0 = if (usual) median(recent.map { it.downMs }) else 300.0
+    val db = sw.backMs / back0 - 1; val dd = sw.downMs / down0 - 1
+    fun d(ms: Double) = (if (ms >= 0) "+" else "−") + Math.abs(ms).toInt() + " ms"
+    val ref = if (usual) "tu habitual" else "un swing típico"
+    return if (sw.ratio > max) {
+        if (db >= -dd) "Subida lenta: ${d(sw.backMs - back0)} vs $ref" else "Bajada rápida: ${d(sw.downMs - down0)} vs $ref"
+    } else {
+        if (-db >= dd) "Subida apurada: ${d(sw.backMs - back0)} vs $ref" else "Bajada lenta: ${d(sw.downMs - down0)} vs $ref"
+    }
+}

@@ -107,6 +107,10 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             stat("$inRange %", String.format(es, "En rango %.1f–%.1f", min, max))
             stat("${swings.map { it.backMs }.average().toInt()} / ${swings.map { it.downMs }.average().toInt()}", "Subida / bajada media (ms)")
             stat("${swings.map { it.peakDps }.average().toInt()}°/s", "Velocidad de bajada media")
+            // Each half against the usual reference for a 3:1 tempo (backswing ~0.75–1.0 s, downswing ~0.25–0.30 s).
+            val back = swings.map { it.backMs }.sorted()[swings.size / 2]; val down = swings.map { it.downMs }.sorted()[swings.size / 2]
+            stat(String.format(es, "%.2f s", back / 1000.0), when { back > 1000 -> "Subida: más lenta que la referencia (0,75–1,0 s)"; back < 750 -> "Subida: más rápida que la referencia (0,75–1,0 s)"; else -> "Subida: dentro de la referencia (0,75–1,0 s)" })
+            stat(String.format(es, "%.2f s", down / 1000.0), when { down > 300 -> "Bajada: más lenta que la referencia (0,25–0,30 s)"; down < 250 -> "Bajada: más rápida que la referencia (0,25–0,30 s)"; else -> "Bajada: dentro de la referencia (0,25–0,30 s)" })
         }
         chart.min = min; chart.max = max; chart.swings = swings
         list.removeAllViews()
@@ -123,6 +127,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         head.addView(text(String.format(es, "%.1f:1", s.ratio), 22f, bandColor(band(s.ratio, min, max)), bold = true).apply { gravity = Gravity.START; setPadding(0, 0, dp(12), 0) })
         head.addView(text("${s.backMs} / ${s.downMs} ms · ${s.peakDps}°/s", 15f, Color.WHITE).apply { gravity = Gravity.START })
         box.addView(head)
+        cause(s, swings.take(n - 1), min, max)?.let { box.addView(text(it, 14f, bandColor(Band.OUT), bold = true).apply { gravity = Gravity.START }) }
         val when_ = if (s.ts > 0) fmt.format(Date(s.ts)) + " · " else ""
         box.addView(text("#$n · $when_" + (if (s.topClear) "top claro" else "top dudoso") + " · impacto por " + (if (s.impactByAccel) "golpe" else "giro"), 12f, MUTED).apply { gravity = Gravity.START })
         val raw = raws[s.ts]

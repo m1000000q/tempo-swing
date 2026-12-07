@@ -173,7 +173,8 @@ class TempoActivity : Activity(), SensorEventListener {
         val b = band(sw.ratio, settings.minRatio, settings.maxRatio)
         ratio.text = String.format(es, "%.1f : 1", sw.ratio)
         ratio.setTextColor(when (b) { Band.GOOD -> green; Band.NEAR -> yellow; else -> red })
-        verdictTv.text = verdict(sw, settings.minRatio, settings.maxRatio) + if (!sw.topClear) " (top dudoso)" else ""
+        val why = cause(sw, settings.swings(), settings.minRatio, settings.maxRatio)
+        verdictTv.text = (why?.short() ?: verdict(sw, settings.minRatio, settings.maxRatio)) + if (!sw.topClear) " (top dudoso)" else ""
         times.text = "${sw.backMs} / ${sw.downMs} ms · ${sw.peakDps}°/s"
         when (b) {
             Band.GOOD -> buzz(longArrayOf(0, 40, 90, 40))                 // two soft

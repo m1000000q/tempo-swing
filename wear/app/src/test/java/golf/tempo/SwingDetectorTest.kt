@@ -126,8 +126,23 @@ class SwingDetectorTest {
         assertEquals(Band.NEAR, band(3.4, 2.5, 3.5))
         assertEquals(Band.FAST_DOWN, band(3.8, 2.5, 3.5))
         assertEquals(Band.SLOW_DOWN, band(2.1, 2.5, 3.5))
-        assertEquals("Bajada demasiado rápida", verdict(Swing(900, 220, 1500)))
-        assertEquals("Bajada demasiado lenta", verdict(Swing(1160, 510, 1500)))
-        assertEquals("Subida apurada", verdict(Swing(550, 260, 1500)))
+        assertEquals("Bajada rápida para tu subida", verdict(Swing(900, 220, 1500)))
+        assertEquals("Bajada lenta para tu subida", verdict(Swing(1160, 510, 1500)))
+    }
+
+    @Test fun causeComparesEachHalfWithTheUsualTimes() {
+        val usual = List(10) { Swing(900, 340, 1500) } // 2.6:1
+        // Ratio 4.2: backswing 1430 (+530) with the usual downswing -> the backswing was slow.
+        assertEquals("Subida lenta +530 ms", cause(Swing(1430, 340, 1500), usual)!!.short())
+        // Ratio 3.9: usual backswing, downswing 230 (-110) -> quick downswing.
+        assertEquals("Bajada rápida −110 ms", cause(Swing(900, 230, 1500), usual)!!.short())
+        // Ratio 2.0: backswing 700 (-200) -> rushed backswing.
+        assertEquals("Subida apurada −200 ms", cause(Swing(700, 350, 1500), usual)!!.short())
+        // Ratio 2.1: usual backswing, downswing 420 (+80) -> slow downswing.
+        assertEquals("Bajada lenta +80 ms", cause(Swing(900, 420, 1500), usual)!!.short())
+        // In range: nothing to explain.
+        assertEquals(null, cause(Swing(900, 300, 1500), usual))
+        // Too few earlier swings: compared with a typical swing (850 / 300 ms).
+        assertEquals(false, cause(Swing(900, 400, 1500), usual.take(2))!!.usual)
     }
 }
