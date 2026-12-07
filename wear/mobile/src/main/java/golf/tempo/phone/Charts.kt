@@ -71,7 +71,10 @@ class TraceView(ctx: Context) : View(ctx) {
         fun x(t: Double) = (left + (t - t0) / (t1 - t0) * (w - left - right)).toFloat()
         fun y(v: Double) = (h - bottom - v / mx * (h - top - bottom)).toFloat()
         val s = swing
-        val tTop = s?.let { t0 + it.backMs }; val tImp = s?.let { t0 + it.backMs + it.downMs }
+        // Placed back from the impact (fastest moment): since 0.9 the recording can begin before the
+        // takeaway (a forward press), so its first sample is not always the start of the swing.
+        val tImp = s?.let { r.t[r.mag.indices.maxBy { r.mag[it] }] }
+        val tTop = s?.let { tImp!! - it.downMs }; val tStart = s?.let { tTop!! - it.backMs } ?: t0
         // filled phases: up in green, down in yellow
         fun fill(a: Double, b: Double, col: Int) {
             val path = Path(); var started = false
@@ -84,13 +87,13 @@ class TraceView(ctx: Context) : View(ctx) {
             path.lineTo(x(b.coerceAtMost(t1)), y(0.0)); path.close()
             p.style = Paint.Style.FILL; p.color = col; c.drawPath(path, p)
         }
-        if (tTop != null && tImp != null) { fill(t0, tTop, Color.argb(150, 47, 191, 107)); fill(tTop, tImp, Color.argb(170, 255, 210, 63)) }
+        if (tTop != null && tImp != null) { fill(tStart, tTop, Color.argb(150, 47, 191, 107)); fill(tTop, tImp, Color.argb(170, 255, 210, 63)) }
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * d; p.color = Color.WHITE
         val line = Path()
         for (i in r.t.indices) if (i == 0) line.moveTo(x(r.t[i]), y(r.mag[i])) else line.lineTo(x(r.t[i]), y(r.mag[i]))
         c.drawPath(line, p)
         p.style = Paint.Style.FILL; p.textSize = 11 * d; p.color = MUTED; p.textAlign = Paint.Align.CENTER
-        val marks = listOfNotNull(t0 to "Inicio", tTop?.let { it to "Top" }, tImp?.let { it to "Impacto" })
+        val marks = listOfNotNull(tStart to "Inicio", tTop?.let { it to "Top" }, tImp?.let { it to "Impacto" })
         for ((t, label) in marks) {
             c.drawRect(x(t) - 0.5f * d, top, x(t) + 0.5f * d, h - bottom, p)
             c.drawText(label, x(t).coerceIn(24 * d, w - 30 * d), h - 6 * d, p)
