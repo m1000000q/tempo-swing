@@ -124,7 +124,16 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         val raw = raws[s.ts]
         if (open == s.ts && s.ts > 0) {
             if (raw == null) box.addView(text("Sin datos crudos (el reloj guarda los últimos 30)", 12f, MUTED).apply { gravity = Gravity.START })
-            else box.addView(TraceView(this).apply { this.swing = s; this.raw = raw; layoutParams = LinearLayout.LayoutParams(-1, dp(170)).apply { topMargin = dp(8) } })
+            else {
+                box.addView(TraceView(this).apply { this.swing = s; this.raw = raw; layoutParams = LinearLayout.LayoutParams(-1, dp(170)).apply { topMargin = dp(8) } })
+                box.addView(text("", 12f, MUTED).apply {
+                    gravity = Gravity.START
+                    text = android.text.SpannableStringBuilder().apply {
+                        fun dot(c: Int) { val a = length; append("■ "); setSpan(android.text.style.ForegroundColorSpan(c), a, a + 1, 0) }
+                        dot(Color.rgb(70, 150, 230)); append("subida   "); dot(Color.rgb(170, 110, 230)); append("bajada   · línea: velocidad de giro de la muñeca")
+                    }
+                })
+            }
         }
         box.setOnClickListener { open = if (open == s.ts) null else s.ts; render() }
         return box

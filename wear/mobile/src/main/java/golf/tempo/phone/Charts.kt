@@ -75,7 +75,7 @@ class TraceView(ctx: Context) : View(ctx) {
         // takeaway (a forward press), so its first sample is not always the start of the swing.
         val tImp = s?.let { r.t[r.mag.indices.maxBy { r.mag[it] }] }
         val tTop = s?.let { tImp!! - it.downMs }; val tStart = s?.let { tTop!! - it.backMs } ?: t0
-        // filled phases: up in green, down in yellow
+        // filled phases in neutral colours (green/yellow/red only ever mean good/near/out): up blue, down violet
         fun fill(a: Double, b: Double, col: Int) {
             val path = Path(); var started = false
             for (i in r.t.indices) {
@@ -87,7 +87,7 @@ class TraceView(ctx: Context) : View(ctx) {
             path.lineTo(x(b.coerceAtMost(t1)), y(0.0)); path.close()
             p.style = Paint.Style.FILL; p.color = col; c.drawPath(path, p)
         }
-        if (tTop != null && tImp != null) { fill(tStart, tTop, Color.argb(150, 47, 191, 107)); fill(tTop, tImp, Color.argb(170, 255, 210, 63)) }
+        if (tTop != null && tImp != null) { fill(tStart, tTop, Color.argb(160, 70, 150, 230)); fill(tTop, tImp, Color.argb(170, 170, 110, 230)) }
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * d; p.color = Color.WHITE
         val line = Path()
         for (i in r.t.indices) if (i == 0) line.moveTo(x(r.t[i]), y(r.mag[i])) else line.lineTo(x(r.t[i]), y(r.mag[i]))
