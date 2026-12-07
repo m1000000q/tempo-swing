@@ -36,6 +36,13 @@ class RatioChart(ctx: Context) : View(ctx) {
             c.drawText(String.format(Locale("es", "ES"), "%.0f:1", r), left - 6 * d, y(r) + 4 * d, p)
             p.strokeWidth = 1f; c.drawLine(left, y(r), w - right, y(r), p.apply { alpha = 60 }); p.alpha = 255
         }
+        // What above and below the range mean, written on the chart itself.
+        p.textAlign = Paint.Align.LEFT; p.textSize = 11 * d
+        p.color = Color.rgb(255, 140, 130)
+        c.drawText("▲ Más alto: bajada rápida (o subida larga)", left + 6 * d, y(hi) + 14 * d, p)
+        c.drawText("▼ Más bajo: bajada lenta (o subida apurada)", left + 6 * d, y(lo) - 6 * d, p)
+        p.color = Color.argb(200, 47, 191, 107); p.textAlign = Paint.Align.RIGHT
+        c.drawText("tu rango", w - right - 4 * d, y(max) + 13 * d, p)
         if (swings.isEmpty()) return
         val n = swings.size
         val step = if (n == 1) 0f else (w - left - right - 12 * d) / (n - 1)

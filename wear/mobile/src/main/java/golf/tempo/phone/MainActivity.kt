@@ -56,6 +56,10 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         col.addView(section("Proporción de cada swing"))
         chart = RatioChart(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(210)) }
         col.addView(panel(chart))
+        col.addView(text("Cada punto es un swing. La altura es la proporción subida ÷ bajada: 3:1 = la subida dura 3 veces lo que la bajada. " +
+            "Arriba de la franja verde, la bajada fue muy rápida comparada con la subida (o la subida muy larga, con pausa arriba). " +
+            "Abajo, la bajada fue lenta comparada con la subida (o la subida apurada). " +
+            "Verde: en tu rango · amarillo: en el borde · rojo: fuera.", 12f, MUTED).apply { setPadding(dp(4), dp(8), dp(4), 0) })
         col.addView(LinearLayout(this).apply {
             setPadding(0, dp(12), 0, 0)
             addView(button("Exportar CSV") { export() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
