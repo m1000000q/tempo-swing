@@ -213,11 +213,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private fun section(t: String) = text(t, 17f, Color.WHITE, bold).apply { setPadding(dp(2), dp(22), 0, dp(8)) }
     private fun card(dark: Boolean = false) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
-        // frosted glass: translucent white (or deep green) with a fine light border
-        background = GradientDrawable().apply {
-            setColor(if (dark) Color.argb(120, 5, 25, 55) else Color.argb(125, 255, 255, 255)); cornerRadius = 24 * d
-            setStroke(dp(1), Color.argb(if (dark) 90 else 210, 255, 255, 255))
-        }
+        // frosted glass: mostly white (or navy), with a fading light edge instead of a solid border
+        background = GlassDrawable(if (dark) Color.argb(185, 5, 25, 55) else Color.argb(200, 255, 255, 255), 24 * d, 1.4f * d, dark)
     }
     private fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
         items.forEachIndexed { k, (v, w) ->
