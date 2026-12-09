@@ -34,12 +34,17 @@ class ScreenshotTest {
         a.show(swings, raws2, 2.5, 3.5, 1796670640011L)
         val root = a.window.decorView as ViewGroup
         val content = (a.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as ViewGroup
-        val inner = content.getChildAt(0)
+        val inner = (content.getChildAt(1) as ViewGroup).getChildAt(0) // the scrolling column
         val w = root.width.takeIf { it > 0 } ?: 1233
         inner.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         inner.layout(0, 0, inner.measuredWidth, inner.measuredHeight)
         val bmp = Bitmap.createBitmap(inner.measuredWidth, inner.measuredHeight, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp); c.drawColor(P.BG); inner.draw(c)
+        val c = Canvas(bmp)
+        // the app keeps the background fixed behind the scroll; here it is stretched to the whole page
+        val g = grainyGradient(w / 2, 2400 / 2)
+        c.drawBitmap(Bitmap.createScaledBitmap(g, bmp.width, bmp.height, true), 0f, 0f, null)
+        c.drawBitmap(grainyGrainOnly(bmp.width, bmp.height), 0f, 0f, null)
+        inner.draw(c)
         File("build/screens").mkdirs()
         File("build/screens/main.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

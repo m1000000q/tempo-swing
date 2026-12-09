@@ -2,6 +2,7 @@ package golf.tempo.phone
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,6 +30,7 @@ import java.util.Locale
 class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private lateinit var status: TextView
     private lateinit var body: LinearLayout
+    private lateinit var bg: android.widget.ImageView
     private var swings: List<Swing> = emptyList()
     private val raws = HashMap<Long, Raw>()
     private var min = 2.5
@@ -44,23 +46,33 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = P.BG
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        window.statusBarColor = Color.rgb(18, 60, 48)
+        window.navigationBarColor = Color.rgb(30, 56, 66)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(18), dp(16), dp(32)) }
         col.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(text("Tempo", 32f, P.INK, bold))
-                status = text("Buscando datos del reloj…", 13f, P.MUTED)
+                addView(text("Tempo", 32f, Color.WHITE, bold))
+                status = text("Buscando datos del reloj…", 13f, Color.argb(210, 255, 255, 255))
                 addView(status)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(pill("Actualizar", filled = false) { load() })
         })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(body)
-        setContentView(ScrollView(this).apply { setBackgroundColor(P.BG); addView(col) })
+        bg = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(40, 70, 60)) }
+        setContentView(android.widget.FrameLayout(this).apply {
+            addView(bg, -1, -1)
+            addView(ScrollView(this@MainActivity).apply { addView(col) }, -1, -1)
+        })
+        val dm = resources.displayMetrics
+        Thread {
+            val b = grainyGradient(dm.widthPixels / 2, dm.heightPixels / 2).let { Bitmap.createScaledBitmap(it, dm.widthPixels, dm.heightPixels, true) }
+            val grain = grainyGrainOnly(dm.widthPixels, dm.heightPixels)
+            runOnUiThread { bg.setImageDrawable(android.graphics.drawable.LayerDrawable(arrayOf(
+                android.graphics.drawable.BitmapDrawable(resources, b), android.graphics.drawable.BitmapDrawable(resources, grain)))) }
+        }.start()
     }
 
     override fun onResume() { super.onResume(); Wearable.getDataClient(this).addListener(this); load() }
@@ -152,7 +164,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             setPadding(0, dp(18), 0, 0)
             addView(pill("Exportar CSV", filled = true) { export() }, LinearLayout.LayoutParams(-1, -2))
         })
-        body.addView(text("Velocidad: giro máximo del antebrazo en °/s, no la velocidad del palo.", 11f, P.MUTED).apply {
+        body.addView(text("Velocidad: giro máximo del antebrazo en °/s, no la velocidad del palo.", 11f, Color.argb(220, 255, 255, 255)).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
         })
     }
@@ -165,7 +177,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             addView(LinearLayout(this@MainActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(22), 0, dp(8))
                 addView(arrow("‹", i > 0) { sel = i - 1; render() })
-                addView(text("Swing ${i + 1}", 20f, P.INK, bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text("Swing ${i + 1}", 20f, Color.WHITE, bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(arrow("›", i < swings.lastIndex) { sel = i + 1; render() })
             })
             addView(card().apply {
@@ -180,7 +192,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                     if (why != null) P.RED else P.DEEP))
                 addView(TraceView(this@MainActivity).apply { swing = s; raw = raws[s.ts]; this.avg = this@MainActivity.avg },
                     LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(12) })
-                addView(legend(P.INK to "este swing", P.MUTED to "tu promedio (- -)", P.BLUE to "subida", P.VIOLET to "bajada"))
+                addView(legend(Color.rgb(16, 104, 96) to "este swing", P.MUTED to "tu promedio (- -)", P.BLUE to "subida", P.VIOLET to "bajada"))
             })
             val earlier = swings.take(i).takeLast(20).ifEmpty { swings }
             fun med(f: (Swing) -> Int) = earlier.map(f).sorted()[earlier.size / 2]
@@ -190,7 +202,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 tile("Velocidad", "${s.peakDps}", "°/s", s.peakDps - med { it.peakDps }, higherIsNeutral = true) to 1f,
             ))
             addView(text((if (s.topClear) "Top claro" else "Top dudoso") + " · impacto por " + (if (s.impactByAccel) "golpe" else "giro"),
-                11f, P.MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
+                11f, Color.argb(220, 255, 255, 255)).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
         }
     }
 
@@ -198,11 +210,14 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private fun text(t: String, size: Float, color: Int, face: Typeface? = null) = TextView(this).apply {
         text = t; textSize = size; setTextColor(color); face?.let { typeface = it }
     }
-    private fun section(t: String) = text(t, 17f, P.INK, bold).apply { setPadding(dp(2), dp(22), 0, dp(8)) }
+    private fun section(t: String) = text(t, 17f, Color.WHITE, bold).apply { setPadding(dp(2), dp(22), 0, dp(8)) }
     private fun card(dark: Boolean = false) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = GradientDrawable().apply { setColor(if (dark) P.DEEP else P.CARD); cornerRadius = 22 * d }
-        elevation = if (dark) 0f else 1.5f * d
+        // frosted glass: translucent white (or deep green) with a fine light border
+        background = GradientDrawable().apply {
+            setColor(if (dark) Color.argb(185, 10, 60, 38) else Color.argb(196, 255, 255, 255)); cornerRadius = 24 * d
+            setStroke(dp(1), Color.argb(if (dark) 70 else 170, 255, 255, 255))
+        }
     }
     private fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
         items.forEachIndexed { k, (v, w) ->
@@ -217,17 +232,21 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         background = GradientDrawable().apply { setColor(bg); cornerRadius = 50 * d }
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) }
     }
-    private fun pill(t: String, filled: Boolean, f: () -> Unit) = text(t, 14f, if (filled) Color.WHITE else P.DEEP, bold).apply {
+    private fun pill(t: String, filled: Boolean, f: () -> Unit) = text(t, 14f, Color.WHITE, bold).apply {
         gravity = Gravity.CENTER; setPadding(dp(18), dp(11), dp(18), dp(11))
         background = GradientDrawable().apply {
             cornerRadius = 50 * d
-            if (filled) setColor(P.DEEP) else { setColor(Color.TRANSPARENT); setStroke(dp(1.5), P.DEEP) }
+            if (filled) { setColor(Color.argb(225, 10, 60, 38)); setStroke(dp(1), Color.argb(70, 255, 255, 255)) }
+            else { setColor(Color.argb(60, 255, 255, 255)); setStroke(dp(1), Color.argb(170, 255, 255, 255)) }
         }
         setOnClickListener { f() }
     }
-    private fun arrow(t: String, on: Boolean, f: () -> Unit) = text(t, 26f, if (on) P.DEEP else P.LINE, bold).apply {
+    private fun arrow(t: String, on: Boolean, f: () -> Unit) = text(t, 26f, if (on) Color.WHITE else Color.argb(70, 255, 255, 255), bold).apply {
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply { setColor(if (on) P.CARD else Color.TRANSPARENT); cornerRadius = 50 * d }
+        background = GradientDrawable().apply {
+            setColor(if (on) Color.argb(60, 255, 255, 255) else Color.TRANSPARENT); cornerRadius = 50 * d
+            if (on) setStroke(dp(1), Color.argb(150, 255, 255, 255))
+        }
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         if (on) setOnClickListener { f() }
     }

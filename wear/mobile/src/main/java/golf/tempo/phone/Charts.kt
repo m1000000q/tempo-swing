@@ -146,9 +146,10 @@ class PillChart(ctx: Context) : View(ctx) {
                 p.textSize = 11 * d; p.typeface = BOLD; p.textAlign = Paint.Align.CENTER
                 val tw = p.measureText(label) + 12 * d
                 val by = rect.top - 8 * d
-                val bub = RectF(x - tw / 2, by - 20 * d, x + tw / 2, by)
+                val bx = x.coerceIn(left + tw / 2, width - tw / 2 - 2 * d)
+                val bub = RectF(bx - tw / 2, by - 20 * d, bx + tw / 2, by)
                 p.color = P.INK; c.drawRoundRect(bub, 10 * d, 10 * d, p)
-                p.color = Color.WHITE; c.drawText(label, x, by - 6 * d, p)
+                p.color = Color.WHITE; c.drawText(label, bx, by - 6 * d, p)
             }
             if ((i + 1) % 5 == 0 || i == first) {
                 p.color = P.MUTED; p.textSize = 10 * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.CENTER
@@ -219,7 +220,7 @@ class TraceView(ctx: Context) : View(ctx) {
         }
 
         val idx = r.t.indices.filter { r.t[it] - tImp in from..to }
-        val xs = idx.map { x(r.t[it] - tImp) }; val ys = idx.map { y(r.mag[it]) }
+        val xs = idx.map { x(r.t[it] - tImp) }
         val tTop = -s.downMs.toDouble(); val tStart = -(s.backMs + s.downMs).toDouble()
 
         // phase fills under the curve
@@ -238,13 +239,16 @@ class TraceView(ctx: Context) : View(ctx) {
         avg?.let { a ->
             val ax = ArrayList<Float>(); val ay = ArrayList<Float>()
             for (k in a.indices) { val rel = avgFrom + k * 10; if (rel in from..to && !a[k].isNaN()) { ax.add(x(rel)); ay.add(y(a[k])) } }
-            p.style = Paint.Style.STROKE; p.strokeWidth = 2f * d; p.color = P.MUTED; p.strokeCap = Paint.Cap.ROUND
-            p.pathEffect = DashPathEffect(floatArrayOf(6 * d, 5 * d), 0f)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f * d; p.color = Color.argb(170, 118, 132, 123); p.strokeCap = Paint.Cap.ROUND
+            p.pathEffect = DashPathEffect(floatArrayOf(4 * d, 4 * d), 0f)
             c.drawPath(smoothPath(ax, ay), p); p.pathEffect = null
         }
-        // this swing
-        p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f * d; p.color = P.INK; p.strokeJoin = Paint.Join.ROUND
-        c.drawPath(smoothPath(xs, ys), p)
+        // this swing: a fine line with a soft halo, lightly smoothed for display
+        val sm = idx.indices.map { k -> val a = maxOf(0, k - 1); val b = minOf(idx.lastIndex, k + 1); (a..b).map { r.mag[idx[it]] }.average() }
+        val line = smoothPath(xs, sm.map { y(it) })
+        p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 6f * d; p.color = Color.argb(40, 20, 120, 110); c.drawPath(line, p)
+        p.strokeWidth = 1.7f * d; p.color = Color.rgb(16, 104, 96); c.drawPath(line, p)
 
         // phase marks
         p.textAlign = Paint.Align.CENTER; p.typeface = BOLD; p.textSize = 10 * d; p.letterSpacing = 0.08f
