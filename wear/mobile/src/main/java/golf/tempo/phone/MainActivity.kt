@@ -8,7 +8,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,52 +22,45 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Reads what the watch app syncs (swings and raw sensor data) and shows the session:
- * summary, ratio chart over the player's range, every swing, and its sensor trace on tap.
+ * Reads what the watch app syncs (swings and raw sensor data) and shows the session: summary with
+ * dials against a reference, the ratio of every swing, and one swing in detail against the player's
+ * average swing.
  */
 class MainActivity : Activity(), DataClient.OnDataChangedListener {
-    private val es = Locale("es", "ES")
-    private val bg = Color.rgb(12, 20, 15)
-    private val card = Color.rgb(24, 36, 28)
     private lateinit var status: TextView
-    private lateinit var stats: GridLayout
-    private lateinit var chart: RatioChart
-    private lateinit var list: LinearLayout
+    private lateinit var body: LinearLayout
     private var swings: List<Swing> = emptyList()
     private val raws = HashMap<Long, Raw>()
     private var min = 2.5
     private var max = 3.5
     private var updated = 0L
-    private var open: Long? = null
+    private var sel = -1
+    private var avg: DoubleArray? = null
 
     private val d get() = resources.displayMetrics.density
-    private fun dp(v: Int) = (v * d).toInt()
+    private fun dp(v: Number) = (v.toFloat() * d).toInt()
+    private val bold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(20), dp(16), dp(32)) }
-        col.addView(text("Golf · Tempo", 30f, Color.WHITE, bold = true))
-        status = text("Buscando datos del reloj…", 14f, MUTED).also { it.gravity = Gravity.START }
-        col.addView(status)
-        stats = GridLayout(this).apply { columnCount = 2; setPadding(0, dp(14), 0, dp(6)) }
-        col.addView(stats)
-        col.addView(section("Proporción de cada swing"))
-        chart = RatioChart(this).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(210)) }
-        col.addView(panel(chart))
-        col.addView(text("Cada punto es un swing. La altura es la proporción subida ÷ bajada: 3:1 = la subida dura 3 veces lo que la bajada. " +
-            "Arriba de la franja verde, la bajada fue muy rápida comparada con la subida (o la subida muy larga, con pausa arriba). " +
-            "Abajo, la bajada fue lenta comparada con la subida (o la subida apurada). " +
-            "Verde: en tu rango · amarillo: en el borde · rojo: fuera.", 12f, MUTED).apply { setPadding(dp(4), dp(8), dp(4), 0) })
+        window.statusBarColor = P.BG
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(18), dp(16), dp(32)) }
         col.addView(LinearLayout(this).apply {
-            setPadding(0, dp(12), 0, 0)
-            addView(button("Exportar CSV") { export() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-            addView(button("Actualizar") { load() }, LinearLayout.LayoutParams(0, -2, 1f))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text("Tempo", 32f, P.INK, bold))
+                status = text("Buscando datos del reloj…", 13f, P.MUTED)
+                addView(status)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(pill("Actualizar", filled = false) { load() })
         })
-        col.addView(section("Swings · tocá uno para ver la curva"))
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(list)
-        setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(col) })
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(body)
+        setContentView(ScrollView(this).apply { setBackgroundColor(P.BG); addView(col) })
     }
 
     override fun onResume() { super.onResume(); Wearable.getDataClient(this).addListener(this); load() }
@@ -91,61 +83,193 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 }
             }
             buf.release()
+            if (sel !in swings.indices) sel = swings.lastIndex
+            avg = averageTrace(swings, raws)
             render()
         }.addOnFailureListener { status.text = "No se pudo leer el reloj. ¿Está emparejado con Galaxy Wearable?" }
     }
 
-    private fun render() {
-        val fmt = SimpleDateFormat("d MMM HH:mm", es)
-        val rejected = raws.values.count { it.rejected != null }
-        status.text = if (updated == 0L) "Todavía no llegaron swings. Abrí Tempo o Historial en el reloj."
-            else "Sincronizado ${fmt.format(Date(updated))} · ${swings.size} swings" + if (rejected > 0) " · $rejected descartados" else ""
-        stats.removeAllViews()
-        if (swings.isNotEmpty()) {
-            val inRange = swings.count { band(it.ratio, min, max) != Band.OUT } * 100 / swings.size
-            stat(String.format(es, "%.1f : 1", swings.map { it.ratio }.average()), "Proporción media")
-            stat("$inRange %", String.format(es, "En rango %.1f–%.1f", min, max))
-            stat("${swings.map { it.backMs }.average().toInt()} / ${swings.map { it.downMs }.average().toInt()}", "Subida / bajada media (ms)")
-            stat("${swings.map { it.peakDps }.average().toInt()}°/s", "Velocidad de bajada media")
-            // Each half against the usual reference for a 3:1 tempo (backswing ~0.75–1.0 s, downswing ~0.25–0.30 s).
-            val back = swings.map { it.backMs }.sorted()[swings.size / 2]; val down = swings.map { it.downMs }.sorted()[swings.size / 2]
-            stat(String.format(es, "%.2f s", back / 1000.0), when { back > 1000 -> "Subida: más lenta que la referencia (0,75–1,0 s)"; back < 750 -> "Subida: más rápida que la referencia (0,75–1,0 s)"; else -> "Subida: dentro de la referencia (0,75–1,0 s)" })
-            stat(String.format(es, "%.2f s", down / 1000.0), when { down > 300 -> "Bajada: más lenta que la referencia (0,25–0,30 s)"; down < 250 -> "Bajada: más rápida que la referencia (0,25–0,30 s)"; else -> "Bajada: dentro de la referencia (0,25–0,30 s)" })
-        }
-        chart.min = min; chart.max = max; chart.swings = swings
-        list.removeAllViews()
-        swings.withIndex().reversed().forEach { (i, s) -> list.addView(row(i + 1, s, fmt)) }
+    /** Shows a given set of data (also used by tests and previews). */
+    fun show(sw: List<Swing>, rw: Map<Long, Raw>, lo: Double, hi: Double, at: Long) {
+        swings = sw; raws.clear(); raws.putAll(rw); min = lo; max = hi; updated = at
+        sel = swings.lastIndex; avg = averageTrace(swings, raws); render()
     }
 
-    private fun row(n: Int, s: Swing, fmt: SimpleDateFormat): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = GradientDrawable().apply { setColor(card); cornerRadius = 14 * d }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-        }
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(text(String.format(es, "%.1f:1", s.ratio), 22f, bandColor(band(s.ratio, min, max)), bold = true).apply { gravity = Gravity.START; setPadding(0, 0, dp(12), 0) })
-        head.addView(text("${s.backMs} / ${s.downMs} ms · ${s.peakDps}°/s", 15f, Color.WHITE).apply { gravity = Gravity.START })
-        box.addView(head)
-        cause(s, swings.take(n - 1), min, max)?.let { box.addView(text(it, 14f, bandColor(Band.OUT), bold = true).apply { gravity = Gravity.START }) }
-        val when_ = if (s.ts > 0) fmt.format(Date(s.ts)) + " · " else ""
-        box.addView(text("#$n · $when_" + (if (s.topClear) "top claro" else "top dudoso") + " · impacto por " + (if (s.impactByAccel) "golpe" else "giro"), 12f, MUTED).apply { gravity = Gravity.START })
-        val raw = raws[s.ts]
-        if (open == s.ts && s.ts > 0) {
-            if (raw == null) box.addView(text("Sin datos crudos (el reloj guarda los últimos 30)", 12f, MUTED).apply { gravity = Gravity.START })
-            else {
-                box.addView(TraceView(this).apply { this.swing = s; this.raw = raw; layoutParams = LinearLayout.LayoutParams(-1, dp(170)).apply { topMargin = dp(8) } })
-                box.addView(text("", 12f, MUTED).apply {
-                    gravity = Gravity.START
-                    text = android.text.SpannableStringBuilder().apply {
-                        fun dot(c: Int) { val a = length; append("■ "); setSpan(android.text.style.ForegroundColorSpan(c), a, a + 1, 0) }
-                        dot(Color.rgb(70, 150, 230)); append("subida   "); dot(Color.rgb(170, 110, 230)); append("bajada   · línea: velocidad de giro de la muñeca")
-                    }
+    private fun render() {
+        val fmt = SimpleDateFormat("d MMM · HH:mm", es)
+        val rejected = raws.values.count { it.rejected != null }
+        status.text = if (updated == 0L) "Todavía no llegaron swings. Abrí Tempo en el reloj."
+            else "${fmt.format(Date(updated))} · ${swings.size} swings" + if (rejected > 0) " · $rejected descartados" else ""
+        body.removeAllViews()
+        if (swings.isEmpty()) return
+
+        // --- hero: average ratio + % in range ---
+        val inRange = swings.count { band(it.ratio, min, max) != Band.OUT } * 100.0 / swings.size
+        val med = swings.map { it.ratio }.sorted()[swings.size / 2]
+        body.addView(row(
+            card(dark = true).apply {
+                addView(text("Proporción típica", 13f, Color.argb(200, 255, 255, 255), medium))
+                addView(text(String.format(es, "%.1f : 1", med), 40f, Color.WHITE, bold))
+                addView(chip(String.format(es, "Tu rango %.1f – %.1f", min, max), Color.argb(50, 255, 255, 255), Color.WHITE))
+            } to 1.25f,
+            card().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(Dial(this@MainActivity).apply {
+                    lo = 0.0; hi = 100.0; value = inRange; progress = true; valueText = "${inRange.toInt()}%"
+                    color = if (inRange >= 60) P.DEEP else P.AMBER
+                }, LinearLayout.LayoutParams(-1, -2))
+                addView(text("en rango", 12f, P.MUTED, medium).apply { gravity = Gravity.CENTER })
+            } to 1f,
+        ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+
+        // --- session dials against the reference for a 3:1 tempo ---
+        body.addView(section("Tu sesión"))
+        val back = swings.map { it.backMs }.sorted()[swings.size / 2] / 1000.0
+        val down = swings.map { it.downMs }.sorted()[swings.size / 2] / 1000.0
+        val speed = swings.map { it.peakDps }.sorted()[swings.size / 2].toDouble()
+        body.addView(row(
+            dialCard("Subida", String.format(es, "%.2f", back), "s", back, 0.5, 1.5, 0.75, 1.0, "Ref. 0,75–1,0 s") to 1f,
+            dialCard("Bajada", String.format(es, "%.2f", down), "s", down, 0.15, 0.55, 0.25, 0.30, "Ref. 0,25–0,30 s") to 1f,
+            dialCard("Velocidad", "${speed.toInt()}", "°/s", speed, 500.0, 2500.0, null, null, "máx. de giro") to 1f,
+        ))
+
+        // --- ratio of every swing ---
+        body.addView(section("Proporción por swing"))
+        body.addView(card().apply {
+            addView(PillChart(this@MainActivity).apply {
+                swings = this@MainActivity.swings; min = this@MainActivity.min; max = this@MainActivity.max; selected = sel
+                onSelect = { sel = it; render() }
+            }, LinearLayout.LayoutParams(-1, dp(210)))
+            addView(legend(P.DEEP to "en rango", P.GREEN to "en el borde", P.RED to "fuera"))
+            addView(text("Más alto: bajada rápida o subida larga. Más bajo: bajada lenta o subida apurada. Tocá una barra para ver ese swing.",
+                12f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+        })
+
+        // --- one swing in detail ---
+        if (sel in swings.indices) body.addView(detail(sel, fmt))
+
+        body.addView(LinearLayout(this).apply {
+            setPadding(0, dp(18), 0, 0)
+            addView(pill("Exportar CSV", filled = true) { export() }, LinearLayout.LayoutParams(-1, -2))
+        })
+        body.addView(text("Velocidad: giro máximo del antebrazo en °/s, no la velocidad del palo.", 11f, P.MUTED).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
+        })
+    }
+
+    private fun detail(i: Int, fmt: SimpleDateFormat): View {
+        val s = swings[i]
+        val b = band(s.ratio, min, max)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(22), 0, dp(8))
+                addView(arrow("‹", i > 0) { sel = i - 1; render() })
+                addView(text("Swing ${i + 1}", 20f, P.INK, bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(arrow("›", i < swings.lastIndex) { sel = i + 1; render() })
+            })
+            addView(card().apply {
+                addView(LinearLayout(this@MainActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(text(String.format(es, "%.2f : 1", s.ratio), 30f, bandColor(b), bold), LinearLayout.LayoutParams(0, -2, 1f))
+                    if (s.ts > 0) addView(text(fmt.format(Date(s.ts)), 12f, P.MUTED, medium))
                 })
-            }
+                val why = cause(s, swings.take(i), min, max)
+                addView(chip(why ?: if (b == Band.GOOD) "Buen ritmo" else "Cerca del límite",
+                    if (why != null) Color.argb(28, 222, 78, 64) else Color.argb(30, 36, 160, 94),
+                    if (why != null) P.RED else P.DEEP))
+                addView(TraceView(this@MainActivity).apply { swing = s; raw = raws[s.ts]; this.avg = this@MainActivity.avg },
+                    LinearLayout.LayoutParams(-1, dp(200)).apply { topMargin = dp(12) })
+                addView(legend(P.INK to "este swing", P.MUTED to "tu promedio (- -)", P.BLUE to "subida", P.VIOLET to "bajada"))
+            })
+            val earlier = swings.take(i).takeLast(20).ifEmpty { swings }
+            fun med(f: (Swing) -> Int) = earlier.map(f).sorted()[earlier.size / 2]
+            addView(rowTop(
+                tile("Subida", "${s.backMs}", "ms", s.backMs - med { it.backMs }) to 1f,
+                tile("Bajada", "${s.downMs}", "ms", s.downMs - med { it.downMs }) to 1f,
+                tile("Velocidad", "${s.peakDps}", "°/s", s.peakDps - med { it.peakDps }, higherIsNeutral = true) to 1f,
+            ))
+            addView(text((if (s.topClear) "Top claro" else "Top dudoso") + " · impacto por " + (if (s.impactByAccel) "golpe" else "giro"),
+                11f, P.MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
         }
-        box.setOnClickListener { open = if (open == s.ts) null else s.ts; render() }
-        return box
+    }
+
+    // --- building blocks ---
+    private fun text(t: String, size: Float, color: Int, face: Typeface? = null) = TextView(this).apply {
+        text = t; textSize = size; setTextColor(color); face?.let { typeface = it }
+    }
+    private fun section(t: String) = text(t, 17f, P.INK, bold).apply { setPadding(dp(2), dp(22), 0, dp(8)) }
+    private fun card(dark: Boolean = false) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = GradientDrawable().apply { setColor(if (dark) P.DEEP else P.CARD); cornerRadius = 22 * d }
+        elevation = if (dark) 0f else 1.5f * d
+    }
+    private fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
+        items.forEachIndexed { k, (v, w) ->
+            addView(v, LinearLayout.LayoutParams(0, -1, w).apply { if (k > 0) leftMargin = dp(10) })
+        }
+    }
+    private fun rowTop(vararg items: Pair<View, Float>) = row(*items).apply {
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+    }
+    private fun chip(t: String, bg: Int, fg: Int) = text(t, 12f, fg, medium).apply {
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+        background = GradientDrawable().apply { setColor(bg); cornerRadius = 50 * d }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) }
+    }
+    private fun pill(t: String, filled: Boolean, f: () -> Unit) = text(t, 14f, if (filled) Color.WHITE else P.DEEP, bold).apply {
+        gravity = Gravity.CENTER; setPadding(dp(18), dp(11), dp(18), dp(11))
+        background = GradientDrawable().apply {
+            cornerRadius = 50 * d
+            if (filled) setColor(P.DEEP) else { setColor(Color.TRANSPARENT); setStroke(dp(1.5), P.DEEP) }
+        }
+        setOnClickListener { f() }
+    }
+    private fun arrow(t: String, on: Boolean, f: () -> Unit) = text(t, 26f, if (on) P.DEEP else P.LINE, bold).apply {
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply { setColor(if (on) P.CARD else Color.TRANSPARENT); cornerRadius = 50 * d }
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        if (on) setOnClickListener { f() }
+    }
+    private fun legend(vararg items: Pair<Int, String>) = LinearLayout(this).apply {
+        setPadding(0, dp(8), 0, 0); gravity = Gravity.CENTER_HORIZONTAL
+        for ((c, label) in items) {
+            addView(View(this@MainActivity).apply { background = GradientDrawable().apply { setColor(c); cornerRadius = 50 * d } },
+                LinearLayout.LayoutParams(dp(8), dp(8)).apply { gravity = Gravity.CENTER_VERTICAL; rightMargin = dp(5) })
+            addView(text(label, 11f, P.MUTED), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12) })
+        }
+    }
+    private fun dialCard(title: String, shown: String, unit: String, v: Double, lo: Double, hi: Double,
+                         refLo: Double?, refHi: Double?, ref: String): View {
+        val state = when {
+            refLo == null || refHi == null -> null
+            v > refHi -> "Lenta" to P.AMBER
+            v < refLo -> "Rápida" to P.AMBER
+            else -> "Bien" to P.GREEN
+        }
+        return card().apply {
+            setPadding(dp(10), dp(12), dp(10), dp(12)); gravity = Gravity.CENTER_HORIZONTAL
+            addView(text(title, 13f, P.INK, bold).apply { gravity = Gravity.CENTER })
+            addView(Dial(this@MainActivity).apply {
+                this.lo = lo; this.hi = hi; this.refLo = refLo; this.refHi = refHi; value = v; valueText = shown
+                color = state?.second ?: P.DEEP
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            addView(text(unit, 11f, P.MUTED).apply { gravity = Gravity.CENTER })
+            addView(text(state?.first ?: "tu media", 14f, state?.second ?: P.INK, bold).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) })
+            addView(text(ref, 10.5f, P.MUTED).apply { gravity = Gravity.CENTER })
+        }
+    }
+    /** A number of this swing with its difference from the player's usual one. */
+    private fun tile(title: String, value: String, unit: String, delta: Int, higherIsNeutral: Boolean = false) = card().apply {
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        addView(text(title, 12f, P.MUTED, medium))
+        addView(LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.BOTTOM
+            addView(text(value, 24f, P.INK, bold)); addView(text(" $unit", 11f, P.MUTED).apply { setPadding(0, 0, 0, dp(4)) })
+        })
+        val sign = if (delta >= 0) "+" else "−"
+        val big = Math.abs(delta) > if (unit == "ms") 60 else 150
+        addView(text("$sign${Math.abs(delta)} vs tu habitual", 11f, if (big && !higherIsNeutral) P.AMBER else P.MUTED, medium))
     }
 
     /** Two CSV files, shared to any app (mail, WhatsApp, Drive…). */
@@ -167,26 +291,24 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             type = "text/csv"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }, "Exportar swings"))
     }
+}
 
-    // --- small view helpers ---
-    private fun text(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-        text = t; textSize = size; setTextColor(color)
-        if (bold) typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+/** Average rotation speed of the accepted swings, aligned at impact, every 10 ms from -2000 to +600 ms. */
+fun averageTrace(swings: List<Swing>, raws: Map<Long, Raw>): DoubleArray? {
+    val used = swings.mapNotNull { s -> raws[s.ts]?.takeIf { it.rejected == null && it.t.size > 10 } }
+    if (used.size < 3) return null
+    val n = 261
+    val sum = DoubleArray(n); val cnt = IntArray(n)
+    for (r in used) {
+        val tImp = r.t[r.mag.indices.maxBy { r.mag[it] }]
+        var j = 0
+        for (k in 0 until n) {
+            val t = tImp - 2000 + k * 10
+            while (j < r.t.size - 2 && r.t[j + 1] < t) j++
+            if (t < r.t.first() || t > r.t.last()) continue
+            val f = ((t - r.t[j]) / (r.t[j + 1] - r.t[j])).coerceIn(0.0, 1.0)
+            sum[k] += r.mag[j] + (r.mag[j + 1] - r.mag[j]) * f; cnt[k]++
+        }
     }
-    private fun section(t: String) = text(t, 16f, Color.WHITE, bold = true).apply { setPadding(0, dp(18), 0, dp(6)) }
-    private fun panel(v: View) = LinearLayout(this).apply {
-        setPadding(dp(8), dp(8), dp(8), dp(8)); background = GradientDrawable().apply { setColor(card); cornerRadius = 14 * d }; addView(v)
-    }
-    private fun button(t: String, f: () -> Unit) = text(t, 15f, Color.WHITE, bold = true).apply {
-        gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12))
-        background = GradientDrawable().apply { setColor(Color.rgb(10, 107, 52)); cornerRadius = 22 * d }
-        setOnClickListener { f() }
-    }
-    private fun stat(value: String, label: String) {
-        stats.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), dp(10), dp(6))
-            addView(text(value, 24f, Color.WHITE, bold = true)); addView(text(label, 12f, MUTED))
-            layoutParams = GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply { width = 0 }
-        })
-    }
+    return DoubleArray(n) { if (cnt[it] >= 3) sum[it] / cnt[it] else Double.NaN }
 }

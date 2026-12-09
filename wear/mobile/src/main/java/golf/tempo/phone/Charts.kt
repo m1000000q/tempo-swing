@@ -3,109 +3,257 @@ package golf.tempo.phone
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.MotionEvent
 import android.view.View
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
-val GREEN = Color.rgb(47, 191, 107)
-val YELLOW = Color.rgb(255, 210, 63)
-val RED = Color.rgb(255, 90, 80)
-val MUTED = Color.rgb(150, 165, 155)
+/** Light theme: white cards on a pale green-grey page, deep green as the main accent. */
+object P {
+    val BG = Color.rgb(238, 242, 237)
+    val CARD = Color.WHITE
+    val INK = Color.rgb(18, 33, 24)
+    val MUTED = Color.rgb(118, 132, 123)
+    val LINE = Color.rgb(226, 231, 224)
+    val DEEP = Color.rgb(13, 87, 50)
+    val GREEN = Color.rgb(36, 160, 94)
+    val MINT = Color.rgb(205, 238, 214)
+    val AMBER = Color.rgb(232, 154, 20)
+    val RED = Color.rgb(222, 78, 64)
+    val BLUE = Color.rgb(59, 130, 246)
+    val VIOLET = Color.rgb(139, 92, 246)
+}
 
-fun bandColor(b: Band) = when (b) { Band.GOOD -> GREEN; Band.NEAR -> YELLOW; Band.OUT -> RED }
+val MUTED = P.MUTED
+val es = Locale("es", "ES")
 
-/** Ratio of every swing as a dot, over the player's range drawn as a green band. */
-class RatioChart(ctx: Context) : View(ctx) {
-    var swings: List<Swing> = emptyList(); set(v) { field = v; invalidate() }
-    var min = 2.5; var max = 3.5
+fun bandColor(b: Band) = when (b) { Band.GOOD -> P.GREEN; Band.NEAR -> P.AMBER; Band.OUT -> P.RED }
+
+private val BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+private val MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+/**
+ * Half-circle dial: grey track over [lo, hi], the reference zone in mint, and a marker at the value.
+ * With [progress] it is a filled gauge from lo to the value instead (e.g. "% in range").
+ */
+class Dial(ctx: Context) : View(ctx) {
+    var lo = 0.0; var hi = 1.0
+    var refLo: Double? = null; var refHi: Double? = null
+    var value = 0.0
+    var valueText = ""
+    var color = P.GREEN
+    var progress = false
+    var onDark = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = ctx.resources.displayMetrics.density
 
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        setMeasuredDimension(width, (width * 0.62f).toInt())
+    }
+
     override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        val left = 34 * d; val right = 10 * d; val top = 10 * d; val bottom = 20 * d
-        val lo = 1.5; val hi = 5.0
-        fun y(r: Double) = (top + (hi - r.coerceIn(lo, hi)) / (hi - lo) * (h - top - bottom)).toFloat()
-        p.style = Paint.Style.FILL
-        p.color = Color.argb(45, 47, 191, 107); c.drawRect(left, y(max), w - right, y(min), p)
-        p.color = Color.argb(35, 255, 210, 63)
-        c.drawRect(left, y(max), w - right, y(max - 0.2), p); c.drawRect(left, y(min + 0.2), w - right, y(min), p)
-        p.textSize = 11 * d; p.color = MUTED; p.textAlign = Paint.Align.RIGHT
-        for (r in listOf(2.0, 3.0, 4.0, 5.0)) {
-            c.drawText(String.format(Locale("es", "ES"), "%.0f:1", r), left - 6 * d, y(r) + 4 * d, p)
-            p.strokeWidth = 1f; c.drawLine(left, y(r), w - right, y(r), p.apply { alpha = 60 }); p.alpha = 255
+        val sw = (if (progress) 11f else 8f) * d
+        val r = minOf(width / 2f - sw, height - sw * 1.2f - 2 * d)
+        val cx = width / 2f; val cy = r + sw / 2 + 2 * d
+        val box = RectF(cx - r, cy - r, cx + r, cy + r)
+        fun ang(v: Double) = 180f + 180f * ((v.coerceIn(lo, hi) - lo) / (hi - lo)).toFloat()
+        p.style = Paint.Style.STROKE; p.strokeWidth = sw; p.strokeCap = Paint.Cap.ROUND
+        p.color = if (onDark) Color.argb(60, 255, 255, 255) else P.LINE
+        c.drawArc(box, 180f, 180f, false, p)
+        if (progress) {
+            p.color = color; c.drawArc(box, 180f, ang(value) - 180f, false, p)
+        } else {
+            val a = refLo; val b = refHi
+            if (a != null && b != null) { p.color = P.MINT; p.strokeCap = Paint.Cap.BUTT; c.drawArc(box, ang(a), ang(b) - ang(a), false, p) }
+            // ticks at the ends of the reference zone
+            p.strokeCap = Paint.Cap.ROUND
+            val t = Math.toRadians(ang(value).toDouble())
+            val mx = cx + r * cos(t).toFloat(); val my = cy + r * sin(t).toFloat()
+            p.style = Paint.Style.FILL; p.color = Color.WHITE; c.drawCircle(mx, my, sw * 0.95f, p)
+            p.color = color; c.drawCircle(mx, my, sw * 0.65f, p)
         }
-        // What above and below the range mean, written on the chart itself.
-        p.textAlign = Paint.Align.LEFT; p.textSize = 11 * d
-        p.color = Color.rgb(255, 140, 130)
-        c.drawText("▲ Más alto: bajada rápida (o subida larga)", left + 6 * d, y(hi) + 14 * d, p)
-        c.drawText("▼ Más bajo: bajada lenta (o subida apurada)", left + 6 * d, y(lo) - 6 * d, p)
-        p.color = Color.argb(200, 47, 191, 107); p.textAlign = Paint.Align.RIGHT
-        c.drawText("tu rango", w - right - 4 * d, y(max) + 13 * d, p)
-        if (swings.isEmpty()) return
-        val n = swings.size
-        val step = if (n == 1) 0f else (w - left - right - 12 * d) / (n - 1)
-        // thin line joining the dots shows the trend
-        p.color = Color.argb(90, 255, 255, 255); p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f * d
-        val path = Path()
-        swings.forEachIndexed { i, s -> val x = left + 6 * d + i * step; if (i == 0) path.moveTo(x, y(s.ratio)) else path.lineTo(x, y(s.ratio)) }
-        c.drawPath(path, p)
-        p.style = Paint.Style.FILL
-        swings.forEachIndexed { i, s ->
-            p.color = bandColor(band(s.ratio, min, max))
-            c.drawCircle(left + 6 * d + i * step, y(s.ratio), 4.5f * d, p)
-        }
-        p.color = MUTED; p.textAlign = Paint.Align.LEFT
-        c.drawText("swing 1", left, h - 4 * d, p)
-        p.textAlign = Paint.Align.RIGHT; c.drawText("swing $n", w - right, h - 4 * d, p)
+        p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER; p.typeface = BOLD
+        p.color = if (onDark) Color.WHITE else P.INK
+        p.textSize = r * 0.5f
+        c.drawText(valueText, cx, cy - r * 0.05f, p)
     }
 }
 
-/** Rotation speed through one swing, with takeaway, top and impact as the watch measured them. */
+/** Ratio of each swing as a rounded bar over the player's range; tap one to open it. */
+class PillChart(ctx: Context) : View(ctx) {
+    var swings: List<Swing> = emptyList(); set(v) { field = v; invalidate() }
+    var min = 2.5; var max = 3.5
+    var selected = -1; set(v) { field = v; invalidate() }
+    var onSelect: (Int) -> Unit = {}
+    private val shown = 30
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = ctx.resources.displayMetrics.density
+    private val lo = 1.5; private val hi = 4.4
+    private val left get() = 30 * d
+    private val right get() = 6 * d
+    private val first get() = (swings.size - shown).coerceAtLeast(0)
+    private fun slot() = (width - left - right) / maxOf(1, swings.size - first)
+
+    override fun onDraw(c: Canvas) {
+        val top = 30 * d; val bottom = 22 * d
+        val h = height - top - bottom
+        fun y(r: Double) = top + ((hi - r.coerceIn(lo, hi)) / (hi - lo) * h).toFloat()
+        // range band with dashed limits
+        p.style = Paint.Style.FILL; p.color = Color.argb(110, 205, 238, 214)
+        c.drawRoundRect(RectF(left, y(max), width - right, y(min)), 8 * d, 8 * d, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * d; p.color = Color.argb(140, 36, 160, 94)
+        p.pathEffect = DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f)
+        c.drawLine(left, y(max), width - right, y(max), p); c.drawLine(left, y(min), width - right, y(min), p)
+        p.pathEffect = null
+        p.style = Paint.Style.FILL; p.textSize = 10.5f * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.RIGHT
+        for (r in listOf(2.0, 3.0, 4.0)) { p.color = P.MUTED; c.drawText(String.format(es, "%.0f:1", r), left - 6 * d, y(r) + 4 * d, p) }
+        if (swings.isEmpty()) return
+        val n = swings.size - first; val s = slot()
+        val bw = (s * 0.6f).coerceIn(4 * d, 16 * d)
+        for (k in 0 until n) {
+            val i = first + k; val sw = swings[i]
+            val x = left + s * (k + 0.5f)
+            val rect = RectF(x - bw / 2, y(sw.ratio), x + bw / 2, y(lo))
+            val b = band(sw.ratio, min, max)
+            val sel = i == selected
+            p.color = when {
+                b == Band.GOOD -> P.DEEP
+                b == Band.NEAR -> P.GREEN
+                else -> P.RED
+            }
+            if (b == Band.OUT && !sel) {
+                // out of range: hatched, like a warning
+                p.alpha = 45; c.drawRoundRect(rect, bw / 2, bw / 2, p); p.alpha = 255
+                c.save(); val clip = Path().apply { addRoundRect(rect, bw / 2, bw / 2, Path.Direction.CW) }; c.clipPath(clip)
+                p.strokeWidth = 1.6f * d; p.style = Paint.Style.STROKE
+                var yy = rect.top - bw
+                while (yy < rect.bottom + bw) { c.drawLine(rect.left, yy + bw, rect.right, yy, p); yy += 5 * d }
+                c.restore(); p.style = Paint.Style.FILL
+            } else {
+                if (selected >= 0 && !sel) p.alpha = 150
+                c.drawRoundRect(rect, bw / 2, bw / 2, p); p.alpha = 255
+            }
+            if (sel) {
+                // bubble with the ratio above the selected bar
+                val label = String.format(es, "%.2f", sw.ratio)
+                p.textSize = 11 * d; p.typeface = BOLD; p.textAlign = Paint.Align.CENTER
+                val tw = p.measureText(label) + 12 * d
+                val by = rect.top - 8 * d
+                val bub = RectF(x - tw / 2, by - 20 * d, x + tw / 2, by)
+                p.color = P.INK; c.drawRoundRect(bub, 10 * d, 10 * d, p)
+                p.color = Color.WHITE; c.drawText(label, x, by - 6 * d, p)
+            }
+            if ((i + 1) % 5 == 0 || i == first) {
+                p.color = P.MUTED; p.textSize = 10 * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.CENTER
+                c.drawText("${i + 1}", x, height - 6 * d, p)
+            }
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_UP && swings.isNotEmpty()) {
+            val k = ((e.x - left) / slot()).toInt().coerceIn(0, swings.size - first - 1)
+            onSelect(first + k)
+        }
+        return true
+    }
+}
+
+/**
+ * Rotation speed through one swing, on a time axis centred on impact: backswing filled blue, downswing
+ * violet, and the player's average swing dashed behind it (the "benchmark").
+ */
 class TraceView(ctx: Context) : View(ctx) {
-    var raw: Raw? = null; set(v) { field = v; invalidate() }
+    var raw: Raw? = null
     var swing: Swing? = null
+    /** Average speed of the player's swings, sampled every 10 ms from [avgFrom] ms (relative to impact). */
+    var avg: DoubleArray? = null
+    var avgFrom = -2000.0
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = ctx.resources.displayMetrics.density
 
+    private fun smoothPath(xs: List<Float>, ys: List<Float>): Path {
+        val path = Path()
+        if (xs.isEmpty()) return path
+        path.moveTo(xs[0], ys[0])
+        for (i in 1 until xs.size) {
+            val mx = (xs[i - 1] + xs[i]) / 2; val my = (ys[i - 1] + ys[i]) / 2
+            path.quadTo(xs[i - 1], ys[i - 1], mx, my)
+        }
+        path.lineTo(xs.last(), ys.last())
+        return path
+    }
+
     override fun onDraw(c: Canvas) {
-        val r = raw ?: return
-        if (r.t.size < 2) return
-        val w = width.toFloat(); val h = height.toFloat()
-        val left = 8 * d; val right = 8 * d; val top = 18 * d; val bottom = 22 * d
-        val t0 = r.t.first(); val t1 = r.t.last(); val mx = r.mag.max().coerceAtLeast(1.0)
-        fun x(t: Double) = (left + (t - t0) / (t1 - t0) * (w - left - right)).toFloat()
-        fun y(v: Double) = (h - bottom - v / mx * (h - top - bottom)).toFloat()
-        val s = swing
-        // Placed back from the impact (fastest moment): since 0.9 the recording can begin before the
-        // takeaway (a forward press), so its first sample is not always the start of the swing.
-        val tImp = s?.let { r.t[r.mag.indices.maxBy { r.mag[it] }] }
-        val tTop = s?.let { tImp!! - it.downMs }; val tStart = s?.let { tTop!! - it.backMs } ?: t0
-        // filled phases in neutral colours (green/yellow/red only ever mean good/near/out): up blue, down violet
+        val r = raw; val s = swing
+        val left = 36 * d; val right = 8 * d; val top = 10 * d; val bottom = 26 * d
+        val h = height - top - bottom
+        if (r == null || s == null || r.t.size < 2) {
+            p.color = P.MUTED; p.textSize = 13 * d; p.textAlign = Paint.Align.CENTER; p.typeface = MEDIUM
+            c.drawText("Sin datos crudos para este swing (el reloj guarda los últimos 30)", width / 2f, height / 2f, p)
+            return
+        }
+        val iImp = r.mag.indices.maxBy { r.mag[it] }
+        val tImp = r.t[iImp]
+        val from = -(s.backMs + s.downMs + 250.0); val to = 450.0
+        fun x(rel: Double) = (left + (rel - from) / (to - from) * (width - left - right)).toFloat()
+        val mx = maxOf(r.mag.max(), avg?.filter { !it.isNaN() }?.maxOrNull() ?: 0.0, 500.0)
+        val scaleTop = Math.ceil(mx / 500) * 500
+        fun y(v: Double) = (top + h - v / scaleTop * h).toFloat()
+
+        // grid
+        p.textSize = 10 * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.RIGHT
+        var g = 0.0
+        while (g <= scaleTop) {
+            p.color = P.LINE; p.strokeWidth = 1f; p.pathEffect = DashPathEffect(floatArrayOf(2 * d, 3 * d), 0f)
+            c.drawLine(left, y(g), width - right, y(g), p); p.pathEffect = null
+            p.color = P.MUTED; c.drawText(if (g == 0.0) "0" else "${g.toInt()}", left - 6 * d, y(g) + 3.5f * d, p)
+            g += 500
+        }
+
+        val idx = r.t.indices.filter { r.t[it] - tImp in from..to }
+        val xs = idx.map { x(r.t[it] - tImp) }; val ys = idx.map { y(r.mag[it]) }
+        val tTop = -s.downMs.toDouble(); val tStart = -(s.backMs + s.downMs).toDouble()
+
+        // phase fills under the curve
         fun fill(a: Double, b: Double, col: Int) {
-            val path = Path(); var started = false
-            for (i in r.t.indices) {
-                if (r.t[i] < a || r.t[i] > b) continue
-                if (!started) { path.moveTo(x(r.t[i]), y(0.0)); started = true }
-                path.lineTo(x(r.t[i]), y(r.mag[i]))
-            }
-            if (!started) return
-            path.lineTo(x(b.coerceAtMost(t1)), y(0.0)); path.close()
-            p.style = Paint.Style.FILL; p.color = col; c.drawPath(path, p)
+            val sel = idx.filter { r.t[it] - tImp in a..b }
+            if (sel.size < 2) return
+            val path = smoothPath(sel.map { x(r.t[it] - tImp) }, sel.map { y(r.mag[it]) })
+            path.lineTo(x(r.t[sel.last()] - tImp), y(0.0)); path.lineTo(x(r.t[sel.first()] - tImp), y(0.0)); path.close()
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(70, Color.red(col), Color.green(col), Color.blue(col))
+            c.drawPath(path, p)
         }
-        if (tTop != null && tImp != null) { fill(tStart, tTop, Color.argb(160, 70, 150, 230)); fill(tTop, tImp, Color.argb(170, 170, 110, 230)) }
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * d; p.color = Color.WHITE
-        val line = Path()
-        for (i in r.t.indices) if (i == 0) line.moveTo(x(r.t[i]), y(r.mag[i])) else line.lineTo(x(r.t[i]), y(r.mag[i]))
-        c.drawPath(line, p)
-        p.style = Paint.Style.FILL; p.textSize = 11 * d; p.color = MUTED; p.textAlign = Paint.Align.CENTER
-        val marks = listOfNotNull(tStart to "Inicio", tTop?.let { it to "Top" }, tImp?.let { it to "Impacto" })
-        for ((t, label) in marks) {
-            c.drawRect(x(t) - 0.5f * d, top, x(t) + 0.5f * d, h - bottom, p)
-            c.drawText(label, x(t).coerceIn(24 * d, w - 30 * d), h - 6 * d, p)
+        fill(tStart, tTop, P.BLUE); fill(tTop, 0.0, P.VIOLET)
+
+        // the player's average swing, dashed
+        avg?.let { a ->
+            val ax = ArrayList<Float>(); val ay = ArrayList<Float>()
+            for (k in a.indices) { val rel = avgFrom + k * 10; if (rel in from..to && !a[k].isNaN()) { ax.add(x(rel)); ay.add(y(a[k])) } }
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2f * d; p.color = P.MUTED; p.strokeCap = Paint.Cap.ROUND
+            p.pathEffect = DashPathEffect(floatArrayOf(6 * d, 5 * d), 0f)
+            c.drawPath(smoothPath(ax, ay), p); p.pathEffect = null
         }
-        p.textAlign = Paint.Align.LEFT
-        c.drawText("máx ${mx.toInt()}°/s", left, 12 * d, p)
+        // this swing
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f * d; p.color = P.INK; p.strokeJoin = Paint.Join.ROUND
+        c.drawPath(smoothPath(xs, ys), p)
+
+        // phase marks
+        p.textAlign = Paint.Align.CENTER; p.typeface = BOLD; p.textSize = 10 * d; p.letterSpacing = 0.08f
+        for ((t, label) in listOf(tStart to "INICIO", tTop to "TOP", 0.0 to "IMPACTO")) {
+            p.style = Paint.Style.FILL; p.color = Color.argb(70, 18, 33, 24)
+            c.drawRect(x(t) - 0.6f * d, top, x(t) + 0.6f * d, top + h, p)
+            p.color = P.MUTED
+            c.drawText(label, x(t).coerceIn(left + 22 * d, width - right - 26 * d), height - 8 * d, p)
+        }
+        p.letterSpacing = 0f
     }
 }
