@@ -19,13 +19,13 @@ object P {
     val BG = Color.rgb(238, 242, 237)
     val CARD = Color.WHITE
     val INK = Color.rgb(18, 33, 24)
-    val MUTED = Color.rgb(118, 132, 123)
+    val MUTED = Color.rgb(40, 62, 72)
     val LINE = Color.rgb(226, 231, 224)
     val DEEP = Color.rgb(13, 87, 50)
     val GREEN = Color.rgb(36, 160, 94)
     val MINT = Color.rgb(205, 238, 214)
-    val AMBER = Color.rgb(232, 154, 20)
-    val RED = Color.rgb(222, 78, 64)
+    val AMBER = Color.rgb(196, 112, 0)
+    val RED = Color.rgb(206, 52, 44)
     val BLUE = Color.rgb(59, 130, 246)
     val VIOLET = Color.rgb(139, 92, 246)
 }
@@ -239,7 +239,7 @@ class TraceView(ctx: Context) : View(ctx) {
         avg?.let { a ->
             val ax = ArrayList<Float>(); val ay = ArrayList<Float>()
             for (k in a.indices) { val rel = avgFrom + k * 10; if (rel in from..to && !a[k].isNaN()) { ax.add(x(rel)); ay.add(y(a[k])) } }
-            p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f * d; p.color = Color.argb(170, 118, 132, 123); p.strokeCap = Paint.Cap.ROUND
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f * d; p.color = Color.argb(190, 40, 62, 72); p.strokeCap = Paint.Cap.ROUND
             p.pathEffect = DashPathEffect(floatArrayOf(4 * d, 4 * d), 0f)
             c.drawPath(smoothPath(ax, ay), p); p.pathEffect = null
         }

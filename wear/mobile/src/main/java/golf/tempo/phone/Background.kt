@@ -9,31 +9,26 @@ import kotlin.random.Random
  * so it looks the same on every device.
  */
 fun grainyGradient(w: Int, h: Int, seed: Int = 7): Bitmap {
-    // x, y (0..1 of the screen), r, g, b, spread
-    val blobs = arrayOf(
-        doubleArrayOf(0.05, 0.02, 16.0, 62.0, 48.0, 0.55),    // deep green, top left
-        doubleArrayOf(0.95, 0.12, 38.0, 118.0, 108.0, 0.45),  // teal, top right
-        doubleArrayOf(0.10, 0.55, 186.0, 92.0, 58.0, 0.40),   // terracotta, left
-        doubleArrayOf(0.90, 0.70, 222.0, 168.0, 108.0, 0.42), // apricot, right
-        doubleArrayOf(0.30, 1.00, 22.0, 54.0, 72.0, 0.50),    // dusk blue, bottom
+    // linear-gradient(to right top, #051937, #004d7a, #008793, #00bf72, #a8eb12)
+    val stops = arrayOf(
+        intArrayOf(0x05, 0x19, 0x37), intArrayOf(0x00, 0x4d, 0x7a), intArrayOf(0x00, 0x87, 0x93),
+        intArrayOf(0x00, 0xbf, 0x72), intArrayOf(0xa8, 0xeb, 0x12),
     )
-    val aspect = h.toDouble() / w
     val px = IntArray(w * h)
     val rnd = Random(seed)
+    val len = w.toDouble() * w + h.toDouble() * h
     for (y in 0 until h) {
-        val fy = y.toDouble() / h
         for (x in 0 until w) {
-            val fx = x.toDouble() / w
-            var sr = 0.0; var sg = 0.0; var sb = 0.0; var sw = 0.0
-            for (b in blobs) {
-                val dx = fx - b[0]; val dy = (fy - b[1]) * aspect * 0.55
-                val wt = exp(-(dx * dx + dy * dy) / (b[5] * b[5])) + 1e-6
-                sr += b[2] * wt; sg += b[3] * wt; sb += b[4] * wt; sw += wt
-            }
+            // position along the diagonal from bottom-left (0) to top-right (1), gently waved so it feels organic
+            val base = (x.toDouble() * w + (h - y).toDouble() * h) / len
+            val wave = 0.05 * kotlin.math.sin(y * 6.0 / h + x * 3.0 / w) + 0.04 * exp(-(((x - 0.2 * w) / w) * ((x - 0.2 * w) / w) + ((y - 0.3 * h) / h) * ((y - 0.3 * h) / h)) * 18)
+            val t = (base + wave).coerceIn(0.0, 1.0) * (stops.size - 1)
+            val k = minOf(t.toInt(), stops.size - 2); val f = t - k
+            val a = stops[k]; val b = stops[k + 1]
             val n = (rnd.nextDouble() - 0.5) * 12 // soft grain; the fine grain is a separate layer
-            val r = (sr / sw + n).toInt().coerceIn(0, 255)
-            val g = (sg / sw + n).toInt().coerceIn(0, 255)
-            val bl = (sb / sw + n).toInt().coerceIn(0, 255)
+            val r = (a[0] + (b[0] - a[0]) * f + n).toInt().coerceIn(0, 255)
+            val g = (a[1] + (b[1] - a[1]) * f + n).toInt().coerceIn(0, 255)
+            val bl = (a[2] + (b[2] - a[2]) * f + n).toInt().coerceIn(0, 255)
             px[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
         }
     }

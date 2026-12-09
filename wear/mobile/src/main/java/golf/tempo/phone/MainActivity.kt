@@ -46,8 +46,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(18, 60, 48)
-        window.navigationBarColor = Color.rgb(30, 56, 66)
+        window.statusBarColor = Color.rgb(0, 150, 120)
+        window.navigationBarColor = Color.rgb(5, 25, 55)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(18), dp(16), dp(32)) }
         col.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -61,7 +61,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(body)
-        bg = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(40, 70, 60)) }
+        bg = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(0, 77, 122)) }
         setContentView(android.widget.FrameLayout(this).apply {
             addView(bg, -1, -1)
             addView(ScrollView(this@MainActivity).apply { addView(col) }, -1, -1)
@@ -215,8 +215,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
         // frosted glass: translucent white (or deep green) with a fine light border
         background = GradientDrawable().apply {
-            setColor(if (dark) Color.argb(185, 10, 60, 38) else Color.argb(196, 255, 255, 255)); cornerRadius = 24 * d
-            setStroke(dp(1), Color.argb(if (dark) 70 else 170, 255, 255, 255))
+            setColor(if (dark) Color.argb(120, 5, 25, 55) else Color.argb(125, 255, 255, 255)); cornerRadius = 24 * d
+            setStroke(dp(1), Color.argb(if (dark) 90 else 210, 255, 255, 255))
         }
     }
     private fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
@@ -236,7 +236,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         gravity = Gravity.CENTER; setPadding(dp(18), dp(11), dp(18), dp(11))
         background = GradientDrawable().apply {
             cornerRadius = 50 * d
-            if (filled) { setColor(Color.argb(225, 10, 60, 38)); setStroke(dp(1), Color.argb(70, 255, 255, 255)) }
+            if (filled) { setColor(Color.argb(200, 5, 25, 55)); setStroke(dp(1), Color.argb(70, 255, 255, 255)) }
             else { setColor(Color.argb(60, 255, 255, 255)); setStroke(dp(1), Color.argb(170, 255, 255, 255)) }
         }
         setOnClickListener { f() }
