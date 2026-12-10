@@ -36,6 +36,7 @@ class PuttActivity : Activity(), SensorEventListener {
         const val CALIB_MAX_SPREAD = 4.0
     }
     private val calib = ArrayList<Double>()
+    private var downY = 0f
     private lateinit var settings: Settings
     private lateinit var sm: SensorManager
     private var gyro: Sensor? = null
@@ -72,7 +73,14 @@ class PuttActivity : Activity(), SensorEventListener {
                 gyro == null || accel == null -> "Este reloj no tiene\nlos sensores necesarios"
                 else -> null
             }
-            setOnClickListener { toggle() }
+            setOnTouchListener { _, e -> if (e.action == android.view.MotionEvent.ACTION_DOWN) downY = e.y; false }
+            setOnClickListener {
+                // stopped: the button at the bottom starts the path calibration
+                if (!active && message == null && downY > height * 0.84f) {
+                    calib.clear(); calibrating = 0; note = null; invalidate()
+                }
+                toggle()
+            }
             setOnLongClickListener {
                 this@PuttActivity.putts.clear(); settings.savePutts(this@PuttActivity.putts, this@PuttActivity); last = null; invalidate(); buzz(longArrayOf(0, 80)); true
             }
@@ -267,15 +275,21 @@ class PuttScreen(ctx: Context) : View(ctx) {
             text(c, String.format(es, "%.2f", l.speed), 67 * u, 80 * u, 7.5f * u, Color.WHITE, true)
         }
         // session line
-        if (putts.isNotEmpty()) {
+        if (putts.isNotEmpty() && !(!active && calibrating < 0 && note != null)) {
             val f = putts.map { it.faceDeg }
             val m = f.average()
             val sd = if (f.size > 1) sqrt(f.sumOf { (it - m) * (it - m) } / (f.size - 1)) else 0.0
             text(c, String.format(es, "%d %s · cara %+.1f° ± %.1f", putts.size, if (putts.size == 1) "putt" else "putts", m, sd), cx, 87 * u, 4.1f * u, GREY)
         }
         val n = note
-        if (n != null) text(c, n, cx, 93 * u, 4.1f * u, AMBER)
+        if (!active && calibrating < 0) {
+            // button: start the path calibration
+            p.style = Paint.Style.FILL; p.color = Color.rgb(20, 45, 80)
+            c.drawRoundRect(RectF(cx - 15 * u, 89 * u, cx + 15 * u, 96.5f * u), 4 * u, 4 * u, p)
+            text(c, if (calibrated) "Recalibrar path" else "Calibrar path", cx, 94 * u, 3.9f * u, BLUE, true)
+        } else if (n != null) text(c, n, cx, 93 * u, 4.1f * u, AMBER)
         else if (active && hz > 0) text(c, "$hz Hz", cx, 93 * u, 3.6f * u, DIM)
+        if (!active && calibrating < 0 && n != null) text(c, n, cx, 87 * u, 4.1f * u, AMBER)
     }
 
     /** The square line and the face at impact (angle ×5), when there is no trace yet. */
