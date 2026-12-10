@@ -128,6 +128,8 @@ class PuttDetectorTest {
         assertTrue(tr.top in 1 until tr.impact)
         val again = Trace.parse(tr.encode())!!
         assertEquals(tr.impact, again.impact); assertEquals(tr.along.last(), again.along.last(), 0.001)
+        assertTrue(!again.leftHanded)
+        assertTrue(Trace.parse(Trace(tr.along, tr.side, tr.top, tr.impact, leftHanded = true).encode())!!.leftHanded)
     }
 
     @Test fun stillWatchGivesNothing() {

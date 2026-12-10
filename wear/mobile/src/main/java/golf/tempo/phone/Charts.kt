@@ -369,7 +369,8 @@ class TopView(ctx: Context) : View(ctx) {
 }
 
 /**
- * The head seen from above, target to the right, on a 5 cm grid: backswing grey, through the ball
+ * The head seen from above as the golfer sees it (target to the left for a right-hander, feet at the
+ * bottom), on a 5 cm grid: backswing grey, through the ball
  * in the path colour, the face at impact (×4). Plays back when shown and when touched.
  */
 class HeadTraceView(ctx: Context) : View(ctx) {
@@ -385,11 +386,13 @@ class HeadTraceView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val tr = trace ?: return
         val box = RectF(8 * d, 18 * d, width - 8 * d, height - 18 * d)
-        val lo = minOf(tr.along.min(), -0.05); val hi = maxOf(tr.along.max(), 0.05)
+        val dir = if (tr.leftHanded) 1.0 else -1.0 // screen x of "towards the target"
+        val lo = minOf(tr.along.minOf { it * dir }, -0.05); val hi = maxOf(tr.along.maxOf { it * dir }, 0.05)
         val k = box.width() / (hi - lo).toFloat()
         val x0 = box.left - lo.toFloat() * k; val y0 = box.centerY()
-        fun px(i: Int) = x0 + tr.along[i].toFloat() * k
-        fun py(i: Int) = (y0 - tr.side[i] * 2 * k).toFloat().coerceIn(box.top, box.bottom)
+        fun px(i: Int) = x0 + (tr.along[i] * dir).toFloat() * k
+        // + side (out-to-in) moves towards the golfer, who stands below
+        fun py(i: Int) = (y0 + tr.side[i] * 2 * k).toFloat().coerceIn(box.top, box.bottom)
         p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
         p.strokeWidth = 1 * d; p.color = Color.argb(28, 18, 33, 24)
         val cell = 0.05f * k
@@ -415,8 +418,9 @@ class HeadTraceView(ctx: Context) : View(ctx) {
         p.color = P.INK; p.strokeWidth = 5 * d
         c.drawLine(fx + (h * sin(fa)).toFloat(), fy + (h * cos(fa)).toFloat(), fx - (h * sin(fa)).toFloat(), fy - (h * cos(fa)).toFloat(), p)
         p.style = Paint.Style.FILL; p.textSize = 10 * d; p.color = P.MUTED
-        p.textAlign = Paint.Align.LEFT; c.drawText("cuadrícula 5 cm", 8 * d, 12 * d, p)
-        p.textAlign = Paint.Align.RIGHT; c.drawText("objetivo →", width - 8 * d, 12 * d, p)
+        val (l, r) = if (tr.leftHanded) "cuadrícula 5 cm" to "objetivo →" else "← objetivo" to "cuadrícula 5 cm"
+        p.textAlign = Paint.Align.LEFT; c.drawText(l, 8 * d, 12 * d, p)
+        p.textAlign = Paint.Align.RIGHT; c.drawText(r, width - 8 * d, 12 * d, p)
         if (shown < n - 1) postInvalidateOnAnimation()
     }
 

@@ -74,12 +74,12 @@ fun pathLabel(deg: Double) = if (Math.abs(deg) < 0.5) "Recto" else if (deg > 0) 
 fun pathBand(deg: Double) = Math.abs(deg).let { if (it <= 2.0) Band.GOOD else if (it <= 4.0) Band.NEAR else Band.OUT }
 
 /** The head seen from above (m): along the target line (+ to the target), side (+ left). Sent by the watch as "top|impact|mm,mm;…". */
-class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val impact: Int) {
+class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val impact: Int, val leftHanded: Boolean = false) {
     companion object {
         fun parse(s: String?): Trace? = try {
-            val (t, i, pts) = s!!.split("|")
+            val f = s!!.split("|"); val (t, i, pts) = f
             val xy = pts.split(";").map { it.split(",").let { (a, b) -> a.toDouble() / 1000 to b.toDouble() / 1000 } }
-            Trace(xy.map { it.first }, xy.map { it.second }, t.toInt(), i.toInt()).takeIf { it.along.size > 2 && it.impact in it.along.indices }
+            Trace(xy.map { it.first }, xy.map { it.second }, t.toInt(), i.toInt(), f.getOrNull(3) == "L").takeIf { it.along.size > 2 && it.impact in it.along.indices }
         } catch (_: Exception) { null }
     }
 }

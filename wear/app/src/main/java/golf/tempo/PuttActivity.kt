@@ -291,15 +291,18 @@ class PuttScreen(ctx: Context) : View(ctx) {
     }
 
     /**
-     * The head seen from above, target to the right: backswing grey, through the ball in the path
+     * The head seen from above as the golfer sees it: target to the left for a right-hander (right
+     * for a left-hander), the golfer's feet at the bottom. Backswing grey, through the ball in the path
      * colour, played back once over [REPLAY_MS]. The sideways motion is drawn ×[SIDE_ZOOM].
      */
     private fun drawTrace(c: Canvas, tr: Trace, l: Putt, box: RectF, u: Float) {
-        val lo = minOf(tr.along.min(), -0.05); val hi = maxOf(tr.along.max(), 0.05)
+        val dir = if (tr.leftHanded) 1.0 else -1.0 // screen x of "towards the target"
+        val lo = minOf(tr.along.minOf { it * dir }, -0.05); val hi = maxOf(tr.along.maxOf { it * dir }, 0.05)
         val k = box.width() / (hi - lo).toFloat()
         val x0 = box.left - lo.toFloat() * k; val y0 = box.centerY()
-        fun px(i: Int) = x0 + tr.along[i].toFloat() * k
-        fun py(i: Int) = (y0 - tr.side[i] * SIDE_ZOOM * k).toFloat().coerceIn(box.top, box.bottom)
+        fun px(i: Int) = x0 + (tr.along[i] * dir).toFloat() * k
+        // + side (out-to-in) moves towards the golfer, who stands below
+        fun py(i: Int) = (y0 + tr.side[i] * SIDE_ZOOM * k).toFloat().coerceIn(box.top, box.bottom)
         // grid (squares) and the target line
         p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 0.4f * u; p.color = Color.rgb(40, 40, 40)
         val cell = box.height() / 4

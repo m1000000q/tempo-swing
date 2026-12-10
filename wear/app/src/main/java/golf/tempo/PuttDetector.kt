@@ -48,15 +48,16 @@ fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBla
  * target line (+ towards the target) and [side] (+ to the left for a right-hander, as the path).
  * [top] and [impact] are indexes in the lists.
  */
-class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val impact: Int) {
-    /** "top|impact|along,side;…" in mm. */
-    fun encode() = "$top|$impact|" + along.indices.joinToString(";") { String.format(Locale.US, "%.0f,%.1f", along[it] * 1000, side[it] * 1000) }
+class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val impact: Int, val leftHanded: Boolean = false) {
+    /** "top|impact|along,side;…[|L]" in mm; L for a left-hander. */
+    fun encode() = "$top|$impact|" + along.indices.joinToString(";") { String.format(Locale.US, "%.0f,%.1f", along[it] * 1000, side[it] * 1000) } +
+        if (leftHanded) "|L" else ""
 
     companion object {
         fun parse(s: String?): Trace? = try {
-            val (t, i, pts) = s!!.split("|")
+            val f = s!!.split("|"); val (t, i, pts) = f
             val xy = pts.split(";").map { it.split(",").let { (a, b) -> a.toDouble() / 1000 to b.toDouble() / 1000 } }
-            Trace(xy.map { it.first }, xy.map { it.second }, t.toInt(), i.toInt())
+            Trace(xy.map { it.first }, xy.map { it.second }, t.toInt(), i.toInt(), f.getOrNull(3) == "L")
         } catch (_: Exception) { null }
     }
 }
@@ -291,7 +292,7 @@ class PuttDetector(
             a.add(x * c + y * sn); sd.add((-x * sn + y * c) * flip)
         }
         if (a.size < 10 || top < 0 || impact < 0) return null
-        return Trace(a, sd, top, impact)
+        return Trace(a, sd, top, impact, lastLefty)
     }
 
     /** Raw data of the last stroke as CSV (seconds, m/s², rad/s), for tuning on the phone. */

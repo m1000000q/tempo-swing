@@ -50,6 +50,22 @@ class ScreenshotTest {
         save(a, "putt")
     }
 
+    /** Discarding a putt on the phone takes it out of the session and survives a restart. */
+    @Test fun discardPutt() {
+        val putts = (0 until 4).map { Putt(it.toDouble(), 2.0, 1.0, 10.0, 700, 350, 1796670640011L + it * 30_000L) }
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.getSharedPreferences("putt", 0).edit().putStringSet("discarded", setOf(putts[2].ts.toString())).commit()
+        val b = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        b.showPutts(putts, 1796670640011L)
+        val status = b.findViewById<android.view.View>(android.R.id.content).let { root ->
+            fun texts(v: android.view.View): List<String> = if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
+                else listOfNotNull((v as? android.widget.TextView)?.text?.toString())
+            texts(root)
+        }
+        org.junit.Assert.assertTrue(status.toString(), status.any { it.contains("3 putts · 1 descartado") })
+        org.junit.Assert.assertTrue(status.any { it.startsWith("Recuperar descartados (1)") })
+    }
+
     private fun save(a: MainActivity, name: String) {
         val root = a.window.decorView as ViewGroup
         val content = (a.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as ViewGroup

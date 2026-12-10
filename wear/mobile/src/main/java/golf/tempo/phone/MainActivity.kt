@@ -40,7 +40,29 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private var avg: DoubleArray? = null
     /** 0 = swing tempo, 1 = putt. */
     private var mode = 0
+    /** Putts shown: what the watch sent minus the ones discarded on the phone. */
     private var putts: List<Putt> = emptyList()
+    private var allPutts: List<Putt> = emptyList()
+    private val prefs by lazy { getSharedPreferences("putt", MODE_PRIVATE) }
+    /** Putts discarded on the phone (a bad swing, the sensor left on), by putt time. */
+    private val discarded by lazy { HashSet(prefs.getStringSet("discarded", emptySet())!!.mapNotNull { it.toLongOrNull() }) }
+
+    private fun setPutts(list: List<Putt>) {
+        allPutts = list; putts = list.filter { it.ts == 0L || it.ts !in discarded }
+        if (puttSel !in putts.indices) puttSel = putts.lastIndex
+    }
+
+    private fun saveDiscarded() { prefs.edit().putStringSet("discarded", discarded.map { it.toString() }.toSet()).apply() }
+
+    private fun askDiscard(i: Int) {
+        val pt = putts[i]
+        android.app.AlertDialog.Builder(this)
+            .setTitle("¿Descartar el putt ${i + 1}?")
+            .setMessage("Deja de contar en las medias, los gráficos y la exportación. Lo podés recuperar al final de la página.")
+            .setPositiveButton("Descartar") { _, _ -> discarded.add(pt.ts); saveDiscarded(); setPutts(allPutts); render() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
     /** Raw data per movement: csv and, for discarded ones, the reason. */
     private val puttRaws = HashMap<Long, Pair<String, String?>>()
     /** Head traces of the putts that still have raw data on the watch, by putt time. */
@@ -106,7 +128,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                     swings = parseSwings(map.getString("swings") ?: "")
                     min = map.getDouble("min", 2.5); max = map.getDouble("max", 3.5); updated = map.getLong("updated")
                 } else if (path == "/putts") {
-                    putts = parsePutts(map.getString("putts") ?: ""); puttUpdated = map.getLong("updated")
+                    setPutts(parsePutts(map.getString("putts") ?: "")); puttUpdated = map.getLong("updated")
                 } else if (path.startsWith("/putt_raw/")) {
                     puttRaws[map.getLong("ts")] = (map.getString("csv") ?: "") to map.getString("rejected")
                     Trace.parse(map.getString("trace"))?.let { puttTraces[map.getLong("ts")] = it }
@@ -131,7 +153,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
 
     /** Shows a given set of putts (tests and previews), on the Putt tab. */
     fun showPutts(list: List<Putt>, at: Long, traces: Map<Long, Trace> = emptyMap()) {
-        putts = list; puttUpdated = at; puttSel = list.lastIndex; mode = 1
+        setPutts(list); puttUpdated = at; puttSel = putts.lastIndex; mode = 1
         puttTraces.clear(); puttTraces.putAll(traces); replay = false; render()
     }
 
@@ -148,8 +170,9 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private fun renderPutts() {
         val fmt = SimpleDateFormat("d MMM · HH:mm", es)
         status.text = if (puttUpdated == 0L) "Todavía no llegaron putts. Abrí Putt en el reloj."
-            else "${fmt.format(Date(puttUpdated))} · ${putts.size} putts"
+            else "${fmt.format(Date(puttUpdated))} · ${putts.size} putts" + (allPutts.size - putts.size).let { if (it == 1) " · 1 descartado" else if (it > 1) " · $it descartados" else "" }
         body.removeAllViews()
+        if (putts.isEmpty() && allPutts.isNotEmpty()) body.addView(restoreButton())
         if (putts.isEmpty()) {
             body.addView(card().apply {
                 addView(text("Cómo se usa", 15f, P.INK, bold))
@@ -232,6 +255,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             setPadding(0, dp(18), 0, 0)
             addView(pill("Exportar CSV", filled = true) { export() }, LinearLayout.LayoutParams(-1, -2))
         })
+        if (allPutts.size > putts.size) body.addView(restoreButton())
         body.addView(text("Velocidad estimada: giro del péndulo × 1,1 m (hombros a cabeza del putter).", 11f, Color.argb(220, 255, 255, 255)).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
         })
@@ -261,7 +285,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 val tr = puttTraces[pt.ts]
                 if (tr != null) {
                     addView(HeadTraceView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg; trace = tr; if (!replay) showAll() }, LinearLayout.LayoutParams(-1, dp(190)))
-                    addView(text("Recorrido de la cabeza visto desde arriba (el desvío lateral ×2). Tocá para repetirlo.", 11f, P.MUTED))
+                    addView(text("Recorrido de la cabeza como lo ves desde el address (el desvío lateral ×2). Tocá para repetirlo.", 11f, P.MUTED))
                 } else addView(TopView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg }, LinearLayout.LayoutParams(-1, dp(150)))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             addView(rowTop(
@@ -273,7 +297,18 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 puttTile("Velocidad", String.format(es, "%.2f", pt.speed), "m/s", "estimada") to 1f,
                 puttTile("Backswing", String.format(es, "%.0f", pt.backDeg), "°", "del péndulo") to 1f,
             ))
+            if (pt.ts != 0L) addView(LinearLayout(this@MainActivity).apply {
+                setPadding(0, dp(10), 0, 0)
+                addView(pill("Descartar este putt", filled = false) { askDiscard(i) }, LinearLayout.LayoutParams(-1, -2))
+            })
         }
+    }
+
+    private fun restoreButton() = LinearLayout(this).apply {
+        setPadding(0, dp(10), 0, 0)
+        addView(pill("Recuperar descartados (${allPutts.size - putts.size})", filled = false) {
+            discarded.removeAll(allPutts.map { it.ts }.toSet()); saveDiscarded(); setPutts(allPutts); render()
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun puttTile(title: String, value: String, unit: String, sub: String) = card().apply {
@@ -482,12 +517,13 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             })
         }
         val files = arrayListOf(a, b)
-        if (putts.isNotEmpty()) {
+        if (allPutts.isNotEmpty()) {
             files.add(File(dir, "putts.csv").apply {
-                writeText("n,fecha,cara_deg,cara,path_deg,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg\n" + putts.withIndex().joinToString("\n") { (i, p) ->
+                writeText("n,fecha,cara_deg,cara,path_deg,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg,descartado\n" + allPutts.withIndex().joinToString("\n") { (i, p) ->
                     "${i + 1},${if (p.ts > 0) fmt.format(Date(p.ts)) else ""},${String.format(Locale.US, "%.2f", p.faceDeg)},${faceLabel(p.faceDeg).lowercase(Locale.US)}," +
                         "${if (p.pathDeg.isNaN()) "" else String.format(Locale.US, "%.2f", p.pathDeg)},"  +
-                        "${String.format(Locale.US, "%.2f", p.tempo)},${p.backMs},${p.downMs},${String.format(Locale.US, "%.3f", p.speed)},${String.format(Locale.US, "%.1f", p.backDeg)}"
+                        "${String.format(Locale.US, "%.2f", p.tempo)},${p.backMs},${p.downMs},${String.format(Locale.US, "%.3f", p.speed)},${String.format(Locale.US, "%.1f", p.backDeg)}," +
+                        if (p.ts != 0L && p.ts in discarded) "si" else ""
                 })
             })
             files.add(File(dir, "putts_crudos.csv").apply {
