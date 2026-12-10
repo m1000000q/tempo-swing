@@ -18,6 +18,8 @@ import kotlin.random.Random
  * a pendulum about a horizontal axis and the face turning about the vertical.
  */
 class PuttDetectorTest {
+    private var lastDetector: PuttDetector? = null
+
     private fun axisAngle(n: DoubleArray, ang: Double): DoubleArray {
         val s = sin(ang / 2); return doubleArrayOf(cos(ang / 2), n[0] * s, n[1] * s, n[2] * s)
     }
@@ -33,6 +35,7 @@ class PuttDetectorTest {
         val gb = doubleArrayOf(0.004, -0.006, 0.003)
         var out: Putt? = null
         val d = PuttDetector(lefty, pathOffset, onPutt = { out = it })
+        lastDetector = d
         val t0 = 1.5; val tTop = t0 + back; val tEnd = tTop + 1.6 * down
         val dt = 1 / hz
         var qPrev: DoubleArray? = null
@@ -111,6 +114,20 @@ class PuttDetectorTest {
         val lefty = simulate(100.0, 0.66, 0.33, 10.0, 1.0, lefty = true, seed = 33, pathDeg = 2.0, pathOffset = offset)!!
         assertEquals(-2.0, lefty.pathDeg, 1.0)
         assertTrue(simulate(100.0, 0.66, 0.33, 10.0, 1.0, seed = 34)!!.pathDeg.isNaN())
+    }
+
+    /** The head seen from above: back by LEVER·sin(amplitude), through the address point at impact. */
+    @Test fun traceOfAStraightPutt() {
+        simulate(100.0, 0.66, 0.33, 10.0, 0.0, seed = 50)!!
+        val tr = lastDetector!!.trace()!!
+        val back = PuttDetector.LEVER * Math.sin(Math.toRadians(10.0))
+        assertEquals("backswing", -back, tr.along.min(), back * 0.1)
+        assertEquals("at impact", 0.0, tr.along[tr.impact], 0.01)
+        assertTrue("follow-through", tr.along.last() > 0.05)
+        assertTrue("straight", tr.side.all { abs(it) < 0.01 })
+        assertTrue(tr.top in 1 until tr.impact)
+        val again = Trace.parse(tr.encode())!!
+        assertEquals(tr.impact, again.impact); assertEquals(tr.along.last(), again.along.last(), 0.001)
     }
 
     @Test fun stillWatchGivesNothing() {

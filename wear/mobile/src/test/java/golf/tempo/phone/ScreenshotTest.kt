@@ -44,7 +44,9 @@ class ScreenshotTest {
                 1.2 + r.nextGaussian() * 1.8)
         }
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        a.showPutts(putts, 1796670640011L)
+        // the last one with a real trace (Galaxy Watch4, 2026-12-10)
+        val tr = Trace.parse(File("src/test/resources/trace_2026-12-10.txt").readText().trim())!!
+        a.showPutts(putts, 1796670640011L, mapOf(putts.last().ts to tr))
         save(a, "putt")
     }
 

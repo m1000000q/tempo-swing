@@ -367,3 +367,61 @@ class TopView(ctx: Context) : View(ctx) {
         c.drawText("objetivo ↑", 4 * d, 14 * d, p)
     }
 }
+
+/**
+ * The head seen from above, target to the right, on a 5 cm grid: backswing grey, through the ball
+ * in the path colour, the face at impact (×4). Plays back when shown and when touched.
+ */
+class HeadTraceView(ctx: Context) : View(ctx) {
+    var trace: Trace? = null; set(v) { field = v; start = System.currentTimeMillis(); invalidate() }
+    var face = 0.0; var path = Double.NaN
+    private var start = 0L
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = ctx.resources.displayMetrics.density
+
+    /** The whole stroke at once, no playback. */
+    fun showAll() { start = 0L; invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val tr = trace ?: return
+        val box = RectF(8 * d, 18 * d, width - 8 * d, height - 18 * d)
+        val lo = minOf(tr.along.min(), -0.05); val hi = maxOf(tr.along.max(), 0.05)
+        val k = box.width() / (hi - lo).toFloat()
+        val x0 = box.left - lo.toFloat() * k; val y0 = box.centerY()
+        fun px(i: Int) = x0 + tr.along[i].toFloat() * k
+        fun py(i: Int) = (y0 - tr.side[i] * 2 * k).toFloat().coerceIn(box.top, box.bottom)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 1 * d; p.color = Color.argb(28, 18, 33, 24)
+        val cell = 0.05f * k
+        var gx = x0; while (gx > box.left) gx -= cell
+        while (gx <= box.right) { if (gx >= box.left) c.drawLine(gx, box.top, gx, box.bottom, p); gx += cell }
+        var gy = y0; while (gy > box.top) gy -= cell
+        while (gy <= box.bottom) { if (gy >= box.top) c.drawLine(box.left, gy, box.right, gy, p); gy += cell }
+        p.color = Color.argb(90, 18, 33, 24); p.strokeWidth = 1.2f * d
+        p.pathEffect = DashPathEffect(floatArrayOf(5 * d, 5 * d), 0f); c.drawLine(box.left, y0, box.right, y0, p); p.pathEffect = null
+        val n = tr.along.size
+        val shown = (((System.currentTimeMillis() - start) / 1500f).coerceIn(0f, 1f) * (n - 1)).toInt()
+        val through = bandColor(if (path.isNaN()) Band.GOOD else pathBand(path))
+        p.strokeWidth = 4 * d
+        for (i in 1..shown) {
+            p.color = when { i <= tr.top -> Color.argb(120, 18, 33, 24); i <= tr.impact -> through
+                else -> Color.argb(110, Color.red(through), Color.green(through), Color.blue(through)) }
+            c.drawLine(px(i - 1), py(i - 1), px(i), py(i), p)
+        }
+        val hit = shown >= tr.impact
+        val fx = if (hit) px(tr.impact) else x0; val fy = if (hit) py(tr.impact) else y0
+        val fa = if (hit) Math.toRadians((face * 4).coerceIn(-30.0, 30.0)) else 0.0
+        val h = 16 * d
+        p.color = P.INK; p.strokeWidth = 5 * d
+        c.drawLine(fx + (h * sin(fa)).toFloat(), fy + (h * cos(fa)).toFloat(), fx - (h * sin(fa)).toFloat(), fy - (h * cos(fa)).toFloat(), p)
+        p.style = Paint.Style.FILL; p.textSize = 10 * d; p.color = P.MUTED
+        p.textAlign = Paint.Align.LEFT; c.drawText("cuadrícula 5 cm", 8 * d, 12 * d, p)
+        p.textAlign = Paint.Align.RIGHT; c.drawText("objetivo →", width - 8 * d, 12 * d, p)
+        if (shown < n - 1) postInvalidateOnAnimation()
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_UP) { start = System.currentTimeMillis(); invalidate() }
+        return true
+    }
+}

@@ -116,7 +116,12 @@ class PuttActivity : Activity(), SensorEventListener {
         val p = found.copy(ts = System.currentTimeMillis())
         putts.add(p); settings.savePutts(putts, this)
         // keep recording 1 s after impact (the hit on the ball shows up there), then save the raw data
-        screen.postDelayed({ saveRaw(p.ts, detector.rawCsv()) }, 1000)
+        screen.trace = null
+        screen.postDelayed({
+            val tr = detector.trace()
+            if (screen.last === p) screen.trace = tr
+            saveRaw(p.ts, detector.rawCsv(), trace = tr)
+        }, 1000)
         screen.last = p; screen.note = null
         if (screen.calibrating >= 0) { calibrate(p); screen.invalidate(); return }
         screen.invalidate()
@@ -153,14 +158,14 @@ class PuttActivity : Activity(), SensorEventListener {
     }
 
     /** Keeps the raw data of the last 30 putts on the watch, and sends each one to the phone. */
-    private fun saveRaw(ts: Long, csv: String, rejected: String? = null) {
+    private fun saveRaw(ts: Long, csv: String, rejected: String? = null, trace: Trace? = null) {
         try {
             val dir = File(filesDir, "putt_raw").apply { mkdirs() }
             File(dir, "$ts.csv").writeText(csv)
             dir.listFiles()?.sortedBy { it.name }?.dropLast(30)?.forEach { f ->
                 f.delete(); f.nameWithoutExtension.toLongOrNull()?.let { PhoneSync.deletePuttRaw(this, it) }
             }
-            PhoneSync.pushPuttRaw(this, ts, csv, rejected)
+            PhoneSync.pushPuttRaw(this, ts, csv, rejected, trace?.encode())
         } catch (_: Exception) {}
     }
 
@@ -177,10 +182,10 @@ class PuttScreen(ctx: Context) : View(ctx) {
 
         fun faceColor(deg: Double) = abs(deg).let { if (it <= 1.0) GREEN else if (it <= 2.5) AMBER else RED }
         fun faceLabel(deg: Double) = if (abs(deg) < 0.25) "Cuadrada" else if (deg > 0) "Cerrada" else "Abierta"
+        const val REPLAY_MS = 1500f
+        const val SIDE_ZOOM = 2.0
+        fun pathLabel(deg: Double) = if (abs(deg) < 0.5) "Recto" else if (deg > 0) "Fuera-dentro" else "Dentro-fuera"
         fun pathColor(deg: Double) = abs(deg).let { if (it <= 2.0) GREEN else if (it <= 4.0) AMBER else RED }
-        /** "1,5° FD" fuera-dentro (+), "DF" dentro-fuera (−), no letters when straight. */
-        fun pathText(deg: Double) = String.format(Locale("es", "ES"), "%.1f°", abs(deg)) +
-            if (abs(deg) < 0.5) "" else if (deg > 0) " FD" else " DF"
     }
 
     var state = PuttDetector.State.WAIT_STILL
@@ -191,6 +196,9 @@ class PuttScreen(ctx: Context) : View(ctx) {
     /** Path calibration: putts done so far, or −1 when not calibrating. */
     var calibrating = -1
     var calibrated = false
+    /** Trace of the last putt, played back from when it is set. */
+    var trace: Trace? = null; set(v) { field = v; traceShownAt = System.currentTimeMillis(); invalidate() }
+    private var traceShownAt = 0L
     var message: String? = null
     /** Last discarded movement, shown until the next putt. */
     var note: String? = null
@@ -236,49 +244,87 @@ class PuttScreen(ctx: Context) : View(ctx) {
             text(c, "y hacé un putt", cx, 54 * u, 7 * u, Color.WHITE, true)
             text(c, "Mantené apretado: borrar", cx, 72 * u, 4.5f * u, GREY)
         } else {
-            text(c, "Cara", cx, 25 * u, 5f * u, GREY)
-            text(c, String.format(es, "%.1f°", abs(l.faceDeg)), cx, 42 * u, 17 * u, Color.WHITE, true)
-            text(c, faceLabel(l.faceDeg), cx, 51 * u, 7 * u, faceColor(l.faceDeg), true)
-
-            // seen from above, target straight up: square face line and the face (angle ×5 so it can be seen)
-            val y0 = 59 * u
-            p.strokeWidth = 0.8f * u; p.color = DIM
-            c.drawLine(14 * u, y0, 86 * u, y0, p)
-            val ang = Math.toRadians((l.faceDeg * 5).coerceIn(-12.0, 12.0))
-            val len = 30 * u
-            p.strokeWidth = 1.3f * u; p.color = faceColor(l.faceDeg)
-            c.drawLine(cx - len * cos(ang).toFloat(), y0 + len * sin(ang).toFloat(), cx + len * cos(ang).toFloat(), y0 - len * sin(ang).toFloat(), p)
-            // the path: where the head was moving (×5 too), + to the left
-            if (!l.pathDeg.isNaN()) {
-                val pa = Math.toRadians((l.pathDeg * 5).coerceIn(-40.0, 40.0))
-                val r = 4.5f * u; val dx = (-r * sin(pa)).toFloat(); val dy = (-r * cos(pa)).toFloat()
-                p.strokeWidth = 1f * u; p.color = pathColor(l.pathDeg)
-                c.drawLine(cx - dx, y0 - dy, cx + dx, y0 + dy, p)
-                val hx = cx + dx; val hy = y0 + dy; val back = Math.PI / 2 - pa
-                for (s in listOf(-0.5, 0.5)) {
-                    val a2 = back + s
-                    c.drawLine(hx, hy, hx + (2.2f * u * cos(a2)).toFloat(), hy + (2.2f * u * sin(a2)).toFloat(), p)
-                }
+            // face and path on top, like two gauges
+            text(c, "Cara", 33 * u, 26 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%.1f°", abs(l.faceDeg)), 33 * u, 37 * u, 11 * u, Color.WHITE, true)
+            text(c, faceLabel(l.faceDeg), 33 * u, 44 * u, 5f * u, faceColor(l.faceDeg), true)
+            text(c, "Path", 67 * u, 26 * u, 4.3f * u, GREY)
+            if (l.pathDeg.isNaN()) {
+                text(c, "—", 67 * u, 37 * u, 11 * u, DIM, true)
+                text(c, if (calibrated) "" else "sin calibrar", 67 * u, 44 * u, 4.3f * u, DIM)
+            } else {
+                text(c, String.format(es, "%.1f°", abs(l.pathDeg)), 67 * u, 37 * u, 11 * u, Color.WHITE, true)
+                text(c, pathLabel(l.pathDeg), 67 * u, 44 * u, 5f * u, pathColor(l.pathDeg), true)
             }
 
-            text(c, "Tempo", 24 * u, 67 * u, 4.3f * u, GREY)
-            text(c, String.format(es, "%.1f:1", l.tempo), 24 * u, 75 * u, 7.5f * u, Color.WHITE, true)
-            text(c, "Path", cx, 67 * u, 4.3f * u, GREY)
-            if (l.pathDeg.isNaN()) text(c, if (calibrated) "—" else "calibrar", cx, 75 * u, 5f * u, DIM, true)
-            else text(c, pathText(l.pathDeg), cx, 75 * u, 7.5f * u, pathColor(l.pathDeg), true)
-            text(c, "Vel. m/s", 76 * u, 67 * u, 4.3f * u, GREY)
-            text(c, String.format(es, "%.2f", l.speed), 76 * u, 75 * u, 7.5f * u, Color.WHITE, true)
+            val box = RectF(12 * u, 48 * u, 88 * u, 66 * u)
+            val tr = trace
+            if (tr != null) drawTrace(c, tr, l, box, u) else drawFaceLine(c, l, box.centerY(), u)
+
+            text(c, "Tempo", 33 * u, 72 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%.1f:1", l.tempo), 33 * u, 80 * u, 7.5f * u, Color.WHITE, true)
+            text(c, "Vel. m/s", 67 * u, 72 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%.2f", l.speed), 67 * u, 80 * u, 7.5f * u, Color.WHITE, true)
         }
         // session line
         if (putts.isNotEmpty()) {
             val f = putts.map { it.faceDeg }
             val m = f.average()
             val sd = if (f.size > 1) sqrt(f.sumOf { (it - m) * (it - m) } / (f.size - 1)) else 0.0
-            text(c, String.format(es, "%d putts · cara %+.1f° ± %.1f", putts.size, m, sd), cx, 84 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%d %s · cara %+.1f° ± %.1f", putts.size, if (putts.size == 1) "putt" else "putts", m, sd), cx, 87 * u, 4.1f * u, GREY)
         }
         val n = note
-        if (n != null) text(c, n, cx, 91 * u, 4.3f * u, AMBER)
-        else if (active && hz > 0) text(c, "$hz Hz", cx, 91 * u, 3.8f * u, DIM)
+        if (n != null) text(c, n, cx, 93 * u, 4.1f * u, AMBER)
+        else if (active && hz > 0) text(c, "$hz Hz", cx, 93 * u, 3.6f * u, DIM)
+    }
+
+    /** The square line and the face at impact (angle ×5), when there is no trace yet. */
+    private fun drawFaceLine(c: Canvas, l: Putt, y0: Float, u: Float) {
+        val cx = width / 2f
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 0.8f * u; p.color = DIM
+        c.drawLine(14 * u, y0, 86 * u, y0, p)
+        val ang = Math.toRadians((l.faceDeg * 5).coerceIn(-12.0, 12.0)); val len = 30 * u
+        p.strokeWidth = 1.3f * u; p.color = faceColor(l.faceDeg)
+        c.drawLine(cx - len * cos(ang).toFloat(), y0 + len * sin(ang).toFloat(), cx + len * cos(ang).toFloat(), y0 - len * sin(ang).toFloat(), p)
+        p.style = Paint.Style.FILL
+    }
+
+    /**
+     * The head seen from above, target to the right: backswing grey, through the ball in the path
+     * colour, played back once over [REPLAY_MS]. The sideways motion is drawn ×[SIDE_ZOOM].
+     */
+    private fun drawTrace(c: Canvas, tr: Trace, l: Putt, box: RectF, u: Float) {
+        val lo = minOf(tr.along.min(), -0.05); val hi = maxOf(tr.along.max(), 0.05)
+        val k = box.width() / (hi - lo).toFloat()
+        val x0 = box.left - lo.toFloat() * k; val y0 = box.centerY()
+        fun px(i: Int) = x0 + tr.along[i].toFloat() * k
+        fun py(i: Int) = (y0 - tr.side[i] * SIDE_ZOOM * k).toFloat().coerceIn(box.top, box.bottom)
+        // grid (squares) and the target line
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 0.4f * u; p.color = Color.rgb(40, 40, 40)
+        val cell = box.height() / 4
+        for (j in 0..4) c.drawLine(box.left, box.top + j * cell, box.right, box.top + j * cell, p)
+        var gx = x0; while (gx > box.left) gx -= cell
+        while (gx <= box.right) { if (gx >= box.left) c.drawLine(gx, box.top, gx, box.bottom, p); gx += cell }
+        p.strokeWidth = 0.8f * u; p.color = DIM; c.drawLine(box.left, y0, box.right, y0, p)
+        // the stroke, up to the replay time
+        val n = tr.along.size
+        val shown = (((System.currentTimeMillis() - traceShownAt).toFloat() / REPLAY_MS).coerceIn(0f, 1f) * (n - 1)).toInt()
+        val through = pathColor(if (l.pathDeg.isNaN()) 0.0 else l.pathDeg)
+        p.strokeWidth = 1.2f * u
+        for (i in 1..shown) {
+            p.color = when { i <= tr.top -> GREY; i <= tr.impact -> through; else -> Color.argb(140, Color.red(through), Color.green(through), Color.blue(through)) }
+            c.drawLine(px(i - 1), py(i - 1), px(i), py(i), p)
+        }
+        // the putter: at address, then the face at impact (angle ×5)
+        val hit = shown >= tr.impact
+        val fx = if (hit) px(tr.impact) else x0; val fy = if (hit) py(tr.impact) else y0
+        val fa = if (hit) Math.toRadians((l.faceDeg * 5).coerceIn(-30.0, 30.0)) else 0.0
+        val h = 4.5f * u
+        p.color = Color.WHITE; p.strokeWidth = 1.6f * u
+        c.drawLine(fx + (h * sin(fa)).toFloat(), fy + (h * cos(fa)).toFloat(), fx - (h * sin(fa)).toFloat(), fy - (h * cos(fa)).toFloat(), p)
+        p.style = Paint.Style.FILL
+        if (shown < n - 1) postInvalidateOnAnimation()
     }
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, isBold: Boolean = false) {

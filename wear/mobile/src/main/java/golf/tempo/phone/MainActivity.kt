@@ -43,6 +43,10 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private var putts: List<Putt> = emptyList()
     /** Raw data per movement: csv and, for discarded ones, the reason. */
     private val puttRaws = HashMap<Long, Pair<String, String?>>()
+    /** Head traces of the putts that still have raw data on the watch, by putt time. */
+    private val puttTraces = HashMap<Long, Trace>()
+    /** Play the trace back when it is shown (off for screenshots). */
+    private var replay = true
     private var puttUpdated = 0L
     private var puttSel = -1
     private lateinit var title: TextView
@@ -94,7 +98,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     /** Reads every data item the watch has put: /swings and /raw/<ts>. */
     private fun load() {
         Wearable.getDataClient(this).dataItems.addOnSuccessListener { buf ->
-            raws.clear(); puttRaws.clear()
+            raws.clear(); puttRaws.clear(); puttTraces.clear()
             for (item in buf) {
                 val path = item.uri.path ?: continue
                 val map = DataMapItem.fromDataItem(item).dataMap
@@ -105,6 +109,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                     putts = parsePutts(map.getString("putts") ?: ""); puttUpdated = map.getLong("updated")
                 } else if (path.startsWith("/putt_raw/")) {
                     puttRaws[map.getLong("ts")] = (map.getString("csv") ?: "") to map.getString("rejected")
+                    Trace.parse(map.getString("trace"))?.let { puttTraces[map.getLong("ts")] = it }
                 } else if (path.startsWith("/raw/")) {
                     val ts = map.getLong("ts")
                     parseRaw(ts, map.getString("rejected"), map.getString("csv") ?: "")?.let { raws[ts] = it }
@@ -125,8 +130,9 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     }
 
     /** Shows a given set of putts (tests and previews), on the Putt tab. */
-    fun showPutts(list: List<Putt>, at: Long) {
-        putts = list; puttUpdated = at; puttSel = list.lastIndex; mode = 1; render()
+    fun showPutts(list: List<Putt>, at: Long, traces: Map<Long, Trace> = emptyMap()) {
+        putts = list; puttUpdated = at; puttSel = list.lastIndex; mode = 1
+        puttTraces.clear(); puttTraces.putAll(traces); replay = false; render()
     }
 
     private fun render() {
@@ -252,7 +258,11 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                     if (faceBand(pt.faceDeg) == Band.GOOD) P.DEEP else P.RED))
             })
             addView(card().apply {
-                addView(TopView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg }, LinearLayout.LayoutParams(-1, dp(150)))
+                val tr = puttTraces[pt.ts]
+                if (tr != null) {
+                    addView(HeadTraceView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg; trace = tr; if (!replay) showAll() }, LinearLayout.LayoutParams(-1, dp(190)))
+                    addView(text("Recorrido de la cabeza visto desde arriba (el desvío lateral ×2). Tocá para repetirlo.", 11f, P.MUTED))
+                } else addView(TopView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg }, LinearLayout.LayoutParams(-1, dp(150)))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             addView(rowTop(
                 puttTile("Path", if (pt.pathDeg.isNaN()) "—" else String.format(es, "%.1f", Math.abs(pt.pathDeg)), "°",

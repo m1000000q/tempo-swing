@@ -44,6 +44,24 @@ fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBla
 }.toMutableList()
 
 /**
+ * The head seen from above, from the start of the stroke to a little after impact (m): [along] the
+ * target line (+ towards the target) and [side] (+ to the left for a right-hander, as the path).
+ * [top] and [impact] are indexes in the lists.
+ */
+class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val impact: Int) {
+    /** "top|impact|along,side;…" in mm. */
+    fun encode() = "$top|$impact|" + along.indices.joinToString(";") { String.format(Locale.US, "%.0f,%.1f", along[it] * 1000, side[it] * 1000) }
+
+    companion object {
+        fun parse(s: String?): Trace? = try {
+            val (t, i, pts) = s!!.split("|")
+            val xy = pts.split(";").map { it.split(",").let { (a, b) -> a.toDouble() / 1000 to b.toDouble() / 1000 } }
+            Trace(xy.map { it.first }, xy.map { it.second }, t.toInt(), i.toInt())
+        } catch (_: Exception) { null }
+    }
+}
+
+/**
  * Putting stroke from accelerometer + gyroscope (Android axes, m/s² and rad/s, time in seconds).
  *
  *  - Still at address: gravity gives "up" and the gyro bias is averaged out.
@@ -79,6 +97,8 @@ class PuttDetector(
         const val SHOCK_AFTER = 0.08
         /** Path: head direction averaged over this long before impact (s). */
         const val PATH_WINDOW = 0.08
+        /** The trace goes on this long after impact (s). */
+        const val TRACE_AFTER = 0.3
     }
 
     var state = State.WAIT_STILL; private set
@@ -98,6 +118,9 @@ class PuttDetector(
     private var thetaPrev = 0.0; private var facePrev = 0.0; private var sPrev = 0.0
     /** Downswing samples (t, face, |a|, head velocity x, y), to find the shock of the ball around the crossing. */
     private val near = ArrayDeque<DoubleArray>()
+    /** Last putt, to draw its trace: address orientation, gyro bias, start, top, impact, target direction (deg). */
+    private var lastQ0: DoubleArray? = null; private val lastBias = DoubleArray(3)
+    private var lastStart = 0.0; private var lastTop = 0.0; private var lastImpact = 0.0; private var lastDir = 0.0; private var lastLefty = false
     /** The putt as measured when the pendulum crossed its address angle, waiting for the shock. */
     private var cross: Putt? = null; private var tCross = 0.0
 
@@ -232,12 +255,43 @@ class PuttDetector(
         for (r in near) if (r[0] > tEnd - PATH_WINDOW && r[0] <= tEnd + 1e-6) { vx += r[3]; vy += r[4] }
         p = p.copy(pathRaw = if (vx == 0.0 && vy == 0.0) Double.NaN else Math.toDegrees(atan2(vy, vx)))
         if (!pathOffset.isNaN()) p = p.copy(pathDeg = Math.toDegrees(wrap(Math.toRadians(p.pathRaw - pathOffset))))
+        lastQ0 = q0.clone(); bias.copyInto(lastBias); lastStart = tStart; lastTop = tTop; lastImpact = tEnd
+        lastDir = if (!pathOffset.isNaN()) pathOffset else if (!p.pathRaw.isNaN()) p.pathRaw else 0.0; lastLefty = leftHanded
         if (leftHanded) p = p.copy(faceDeg = -p.faceDeg, pathDeg = -p.pathDeg)
         cross = null
         stillStart = -1.0
         setState(State.WAIT_STILL)
         val why = rejectReason(p)
         if (why == null) onPutt(p) else if (p.backDeg >= 1.5) onReject(why, p)
+    }
+
+    /**
+     * The last putt seen from above, integrated again from the raw data (call it ~[TRACE_AFTER] s
+     * after the putt, so the follow-through is there). The head hangs [LEVER] below the pivot.
+     * Along the calibrated target line, or along the putt's own direction at impact without one.
+     */
+    fun trace(): Trace? {
+        var qq = lastQ0?.clone() ?: return null
+        val a = ArrayList<Double>(); val sd = ArrayList<Double>()
+        var x = 0.0; var y = 0.0; var tPrev = -1.0; var top = -1; var impact = -1
+        val c = cos(Math.toRadians(lastDir)); val sn = sin(Math.toRadians(lastDir)); val flip = if (lastLefty) -1 else 1
+        for (r in raw) {
+            val t = r[0]
+            if (t < lastStart) continue
+            if (t > lastImpact + TRACE_AFTER) break
+            if (tPrev >= 0 && t - tPrev in 0.0..0.05) {
+                val w = doubleArrayOf(r[4] - lastBias[0], r[5] - lastBias[1], r[6] - lastBias[2])
+                qq = integrate(qq, w, t - tPrev)
+                val ww = rotate(qq, w)
+                x += -ww[1] * LEVER * (t - tPrev); y += ww[0] * LEVER * (t - tPrev)
+            }
+            tPrev = t
+            if (top < 0 && t >= lastTop) top = a.size
+            if (impact < 0 && t >= lastImpact) impact = a.size
+            a.add(x * c + y * sn); sd.add((-x * sn + y * c) * flip)
+        }
+        if (a.size < 10 || top < 0 || impact < 0) return null
+        return Trace(a, sd, top, impact)
     }
 
     /** Raw data of the last stroke as CSV (seconds, m/s², rad/s), for tuning on the phone. */
