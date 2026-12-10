@@ -9,8 +9,8 @@ android {
         applicationId = "golf.tempo.swing"
         minSdk = 30
         targetSdk = 34
-        versionCode = 18
-        versionName = "0.18"
+        versionCode = 19
+        versionName = "0.19"
     }
     // Fixed key kept in the repo so every build can update the app already on the watch.
     signingConfigs {

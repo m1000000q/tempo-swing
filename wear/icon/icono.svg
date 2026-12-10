@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3f8f2a"/><stop offset="1" stop-color="#2c6e1d"/>
+    </linearGradient>
+    <linearGradient id="sideR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#35801f"/><stop offset="1" stop-color="#245e17"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7cc444"/><stop offset="1" stop-color="#56a52f"/>
+    </linearGradient>
+    <radialGradient id="green" cx="0.45" cy="0.4" r="0.7">
+      <stop offset="0" stop-color="#b6e27a"/><stop offset="1" stop-color="#8fcd52"/>
+    </radialGradient>
+    <radialGradient id="ball" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="0.7" stop-color="#eef0ea"/><stop offset="1" stop-color="#c9cfc2"/>
+    </radialGradient>
+    <linearGradient id="flag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd24a"/><stop offset="1" stop-color="#f4a21c"/>
+    </linearGradient>
+    <linearGradient id="pole" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd3cb"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="soft2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <!-- ground shadow -->
+  <ellipse cx="258" cy="372" rx="196" ry="56" fill="#0c2a08" opacity="0.26" filter="url(#soft)"/>
+  <!-- extruded sides (rounded with a thick round-joined stroke) -->
+  <path d="M86 236 L256 334 L426 236 L426 292 L256 390 L86 292 Z" fill="url(#side)" stroke="url(#side)" stroke-width="44" stroke-linejoin="round"/>
+  <path d="M256 334 L426 236 L426 292 L256 390 Z" fill="url(#sideR)" stroke="url(#sideR)" stroke-width="44" stroke-linejoin="round" opacity="0.9"/>
+  <!-- top face -->
+  <path d="M256 138 L426 236 L256 334 L86 236 Z" fill="url(#top)" stroke="url(#top)" stroke-width="44" stroke-linejoin="round"/>
+  <!-- rim highlight -->
+  <path d="M86 236 L256 138 L426 236" fill="none" stroke="#a6dd6e" stroke-width="5" stroke-linejoin="round" opacity="0.55" transform="translate(0,-18)"/>
+  <!-- putting surface: a long green running along the tile -->
+  <path d="M142 236 C150 196 214 170 268 168 C330 166 392 196 384 236 C378 272 318 300 256 302 C196 304 134 276 142 236 Z" fill="url(#green)" transform="rotate(-8 262 236)"/>
+  <!-- the hole -->
+  <ellipse cx="318" cy="214" rx="21" ry="11" fill="#1f3d14"/>
+  <ellipse cx="318" cy="217" rx="17" ry="7" fill="#0f2109"/>
+  <!-- putt line: ball to hole, with a little break -->
+  <path d="M196 268 C232 262 268 248 304 224" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 13" opacity="0.9"/>
+  <!-- flagstick + flag -->
+  <ellipse cx="320" cy="215" rx="6" ry="3" fill="#0c1a07" opacity="0.6"/>
+  <rect x="314.5" y="76" width="9" height="140" rx="4.5" fill="url(#pole)"/>
+  <path d="M323 82 C352 76 372 92 404 88 C392 104 392 116 406 130 C374 134 352 118 323 124 Z" fill="url(#flag)"/>
+  <path d="M323 82 C352 76 372 92 404 88" fill="none" stroke="#fff3c4" stroke-width="3" opacity="0.7" stroke-linecap="round"/>
+  <circle cx="319" cy="74" r="7" fill="#e9ece4"/>
+  <!-- ball with soft shadow and dimples -->
+  <ellipse cx="190" cy="284" rx="24" ry="9" fill="#173a0e" opacity="0.35" filter="url(#soft2)"/>
+  <circle cx="188" cy="262" r="23" fill="url(#ball)"/>
+  <g fill="#c7cdbf" opacity="0.55">
+    <circle cx="196" cy="258" r="2.2"/><circle cx="187" cy="268" r="2.2"/><circle cx="198" cy="270" r="2"/>
+    <circle cx="178" cy="262" r="2"/><circle cx="190" cy="250" r="1.8"/><circle cx="203" cy="264" r="1.8"/>
+  </g>
+</svg>
