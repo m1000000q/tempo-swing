@@ -6,6 +6,16 @@ import org.junit.Test
 import java.io.File
 import kotlin.math.abs
 
+/** Feeds a recorded stroke, then 0.2 s more of its last sample (the first session stops at the detection). */
+internal fun feed(d: PuttDetector, rows: List<List<String>>) {
+    for (r in rows) {
+        d.feedAccel(r[2].toDouble(), r[3].toDouble(), r[4].toDouble())
+        d.feedGyro(r[1].toDouble(), r[5].toDouble(), r[6].toDouble(), r[7].toDouble())
+    }
+    val r = rows.last(); val t = r[1].toDouble()
+    for (i in 1..20) d.feedGyro(t + i * 0.01, r[5].toDouble(), r[6].toDouble(), r[7].toDouble())
+}
+
 /**
  * Raw data recorded on a Galaxy Watch4 on the grip, 2026-12-10 (100 Hz, 4 s before each detection).
  * 7 were putts; 3 were a jolt when grabbing the putter, a tap and settling the putter.
@@ -17,10 +27,7 @@ class RealPuttsTest {
         val found = byTs.mapValues { (_, v) ->
             var got: Putt? = null
             val d = PuttDetector(onPutt = { got = it })
-            for (r in v) {
-                d.feedAccel(r[2].toDouble(), r[3].toDouble(), r[4].toDouble())
-                d.feedGyro(r[1].toDouble(), r[5].toDouble(), r[6].toDouble(), r[7].toDouble())
-            }
+            feed(d, v)
             got
         }
         val jolts = setOf(1796893936328L, 1796928327971L, 1796928358899L)
@@ -42,10 +49,7 @@ class RealFaceTest {
         val faces = rows.groupBy { it[0].toLong() }.toSortedMap().values.map { v ->
             var got: Putt? = null
             val d = PuttDetector(onPutt = { got = it })
-            for (r in v) {
-                d.feedAccel(r[2].toDouble(), r[3].toDouble(), r[4].toDouble())
-                d.feedGyro(r[1].toDouble(), r[5].toDouble(), r[6].toDouble(), r[7].toDouble())
-            }
+            feed(d, v)
             got!!.faceDeg
         }
         assertEquals(7, faces.size)

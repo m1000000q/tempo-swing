@@ -13,21 +13,24 @@ import kotlin.math.sqrt
 /**
  * A putt as measured with the watch strapped to the grip.
  * faceDeg: face rotation at impact relative to address, + closed / − open (already flipped for lefties).
+ * Impact = the shock of the ball on the accelerometer, or the pendulum back at its address angle if none.
  * speed: estimated head speed in m/s (pendulum angular speed × [PuttDetector.LEVER]).
  */
 data class Putt(
     val faceDeg: Double, val tempo: Double, val speed: Double, val backDeg: Double,
     val backMs: Int, val downMs: Int, val ts: Long = 0,
+    /** Impact taken from the accelerometer shock of the ball (false: pendulum back at address). */
+    val shock: Boolean = false,
 )
 
-/** Same text format on watch and phone: face,tempo,speed,back,backMs,downMs,ts;... */
+/** Same text format on watch and phone: face,tempo,speed,back,backMs,downMs,ts,shock(0/1);... */
 fun encodePutts(list: List<Putt>) = list.joinToString(";") {
-    String.format(Locale.US, "%.2f,%.2f,%.3f,%.1f,%d,%d,%d", it.faceDeg, it.tempo, it.speed, it.backDeg, it.backMs, it.downMs, it.ts)
+    String.format(Locale.US, "%.2f,%.2f,%.3f,%.1f,%d,%d,%d,%d", it.faceDeg, it.tempo, it.speed, it.backDeg, it.backMs, it.downMs, it.ts, if (it.shock) 1 else 0)
 }
 
 fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
     val f = it.split(",")
-    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong()) } catch (_: Exception) { null }
+    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong(), f.getOrNull(7) == "1") } catch (_: Exception) { null }
 }.toMutableList()
 
 /**
@@ -36,7 +39,8 @@ fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBla
  *  - Still at address: gravity gives "up" and the gyro bias is averaged out.
  *  - Moving: the gyro is integrated (quaternions) from that address orientation.
  *  - Pendulum angle = rotation about the horizontal axis of the backswing.
- *  - Face = rotation about the vertical at impact; impact = the pendulum is back at its address angle.
+ *  - Face = rotation about the vertical at impact; impact = the shock of the ball on the accelerometer,
+ *    or, without one, the pendulum back at its address angle.
  */
 class PuttDetector(
     var leftHanded: Boolean = false,
@@ -57,6 +61,10 @@ class PuttDetector(
         /** Shoulders (pivot) to putter head, m. */
         const val LEVER = 1.1
         const val RAW_SECONDS = 5.0
+        /** Impact shock: jump of |a| between two samples (m/s²), searched this long around the crossing (s). */
+        const val SHOCK_JUMP = 6.0
+        const val SHOCK_BEFORE = 0.04
+        const val SHOCK_AFTER = 0.08
     }
 
     var state = State.WAIT_STILL; private set
@@ -74,6 +82,10 @@ class PuttDetector(
     private val u = DoubleArray(3)
     private var tStart = 0.0; private var tTop = 0.0; private var thetaMax = 0.0
     private var thetaPrev = 0.0; private var facePrev = 0.0; private var sPrev = 0.0
+    /** Downswing samples (t, face, |a|), to find the shock of the ball around the crossing. */
+    private val near = ArrayDeque<DoubleArray>()
+    /** The putt as measured when the pendulum crossed its address angle, waiting for the shock. */
+    private var cross: Putt? = null; private var tCross = 0.0
 
     /** (t, q) since stillness was lost, to find the real start of the stroke. */
     private val hist = ArrayList<DoubleArray>()
@@ -84,7 +96,7 @@ class PuttDetector(
 
     fun reset() {
         state = State.WAIT_STILL; stillStart = -1.0; lastT = -1.0
-        hist.clear(); pre.clear(); raw.clear()
+        hist.clear(); pre.clear(); raw.clear(); near.clear(); cross = null
     }
 
     fun feedAccel(ax: Double, ay: Double, az: Double) { lastAcc = doubleArrayOf(ax, ay, az) }
@@ -142,7 +154,7 @@ class PuttDetector(
                 q = integrate(q, w, dt); record(t)
                 val th = swingAngle()
                 if (th > thetaMax) { thetaMax = th; tTop = t }
-                if (thetaMax > rad(1.0) && th < thetaMax - rad(0.4)) { tStart = findStart(); setState(State.DOWNSWING) }
+                if (thetaMax > rad(1.0) && th < thetaMax - rad(0.4)) { tStart = findStart(); near.clear(); cross = null; setState(State.DOWNSWING) }
                 else if (t - tStart > 3.0) abort()
                 thetaPrev = th; facePrev = faceAngle(); sPrev = swingRate(w)
             }
@@ -150,26 +162,62 @@ class PuttDetector(
             State.DOWNSWING -> {
                 q = integrate(q, w, dt)
                 val th = swingAngle(); val face = faceAngle(); val s = swingRate(w)
-                if (th <= 0) {
-                    val f = if (thetaPrev - th > 0) thetaPrev / (thetaPrev - th) else 1.0 // interpolate the zero crossing
-                    val tImp = (t - dt) + f * dt
-                    val faceImp = facePrev + f * (face - facePrev)
-                    val back = tTop - tStart; val down = tImp - tTop
-                    val p = Putt(
-                        faceDeg = Math.toDegrees(faceImp) * if (leftHanded) -1 else 1,
-                        tempo = back / down,
-                        speed = abs(sPrev + f * (s - sPrev)) * LEVER,
-                        backDeg = Math.toDegrees(thetaMax),
-                        backMs = (back * 1000).toInt(), downMs = (down * 1000).toInt(),
-                    )
-                    stillStart = -1.0
-                    setState(State.WAIT_STILL)
-                    val why = rejectReason(p)
-                    if (why == null) onPutt(p) else if (p.backDeg >= 1.5) onReject(why, p)
-                } else if (t - tTop > 2.0) abort()
-                else { thetaPrev = th; facePrev = face; sPrev = s }
+                near.addLast(doubleArrayOf(t, face, norm(a)))
+                while (near.size > 2 && t - near.first()[0] > 0.25) near.removeFirst()
+                if (cross == null) {
+                    if (th <= 0) {
+                        val f = if (thetaPrev - th > 0) thetaPrev / (thetaPrev - th) else 1.0 // interpolate the zero crossing
+                        tCross = (t - dt) + f * dt
+                        val back = tTop - tStart; val down = tCross - tTop
+                        cross = Putt(
+                            faceDeg = Math.toDegrees(facePrev + f * (face - facePrev)),
+                            tempo = back / down,
+                            speed = abs(sPrev + f * (s - sPrev)) * LEVER,
+                            backDeg = Math.toDegrees(thetaMax),
+                            backMs = (back * 1000).toInt(), downMs = (down * 1000).toInt(),
+                        )
+                    } else if (t - tTop > 2.0) abort()
+                    else { thetaPrev = th; facePrev = face; sPrev = s }
+                }
+                val c = cross
+                if (c != null) {
+                    val k = findShock()
+                    if (k >= 0 || t - tCross > SHOCK_AFTER) finish(c, k)
+                }
             }
         }
+    }
+
+    /**
+     * Index in [near] of the first sample after the ball was hit: the accelerometer magnitude jumps
+     * by more than [SHOCK_JUMP] from one sample to the next. On the Watch4 the putter is back at its
+     * address angle up to ~50 ms before or after the real contact, and the face keeps turning
+     * 2–4° per 50 ms there, so the shock is the better impact moment. −1 if not (yet) found.
+     */
+    private fun findShock(): Int {
+        for (k in 1 until near.size) {
+            val tk = near[k][0]
+            if (tk < tCross - SHOCK_BEFORE || tk > tCross + SHOCK_AFTER) continue
+            if (abs(near[k][2] - near[k - 1][2]) > SHOCK_JUMP) return k
+        }
+        return -1
+    }
+
+    /** Emit the putt: face (and downswing time) at the last sample before the shock, or at the crossing. */
+    private fun finish(c: Putt, k: Int) {
+        var p = c
+        if (k >= 1) {
+            val before = near[k - 1]
+            val tImp = (before[0] + near[k][0]) / 2
+            val back = tTop - tStart; val down = tImp - tTop
+            p = c.copy(faceDeg = Math.toDegrees(before[1]), tempo = back / down, downMs = (down * 1000).toInt(), shock = true)
+        }
+        if (leftHanded) p = p.copy(faceDeg = -p.faceDeg)
+        cross = null
+        stillStart = -1.0
+        setState(State.WAIT_STILL)
+        val why = rejectReason(p)
+        if (why == null) onPutt(p) else if (p.backDeg >= 1.5) onReject(why, p)
     }
 
     /** Raw data of the last stroke as CSV (seconds, m/s², rad/s), for tuning on the phone. */
@@ -194,7 +242,7 @@ class PuttDetector(
         else -> null
     }
 
-    private fun abort() { stillStart = -1.0; setState(State.WAIT_STILL) }
+    private fun abort() { stillStart = -1.0; cross = null; setState(State.WAIT_STILL) }
     private fun setState(s: State) { state = s; onState(s) }
     private fun record(t: Double) { hist.add(doubleArrayOf(t, q[0], q[1], q[2], q[3])) }
 

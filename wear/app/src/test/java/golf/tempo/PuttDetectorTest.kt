@@ -3,6 +3,7 @@ package golf.tempo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
@@ -22,7 +23,7 @@ class PuttDetectorTest {
     }
 
     private fun simulate(hz: Double, back: Double, down: Double, ampDeg: Double, faceDeg: Double,
-                         lefty: Boolean = false, seed: Int = 1): Putt? {
+                         lefty: Boolean = false, seed: Int = 1, shockAfter: Double? = null): Putt? {
         val a = Math.toRadians(ampDeg); val phi = Math.toRadians(faceDeg)
         val uTrue = doubleArrayOf(cos(0.7), sin(0.7), 0.0)
         val mount = mul(axisAngle(doubleArrayOf(0.0, 0.0, 1.0), 0.5), axisAngle(doubleArrayOf(1.0, 0.0, 0.0), 1.2))
@@ -49,7 +50,10 @@ class PuttDetectorTest {
                 val vn = sqrt(dq[1] * dq[1] + dq[2] * dq[2] + dq[3] * dq[3])
                 val k = if (vn < 1e-12) 0.0 else 2 * atan2(vn, dq[0]) / vn / dt
                 val acc = rotate(conj(q), doubleArrayOf(0.0, 0.0, 9.81))
-                d.feedAccel(acc[0] + noise(0.05), acc[1] + noise(0.05), acc[2] + noise(0.05))
+                // the ball: a 2-sample jolt along the shaft, shockAfter s after the pendulum is back at address
+                val hit = shockAfter != null && t >= tTop + down + shockAfter && t < tTop + down + shockAfter + 2 * dt
+                val j = if (hit) 15.0 else 0.0
+                d.feedAccel(acc[0] + j + noise(0.05), acc[1] + noise(0.05), acc[2] + noise(0.05))
                 d.feedGyro(t, dq[1] * k + gb[0] + noise(0.01), dq[2] * k + gb[1] + noise(0.01), dq[3] * k + gb[2] + noise(0.01))
             }
             qPrev = q
@@ -74,6 +78,19 @@ class PuttDetectorTest {
     @Test fun slowTempo200Hz() = check(200.0, 0.90, 0.30, 12.0, 0.8, seed = 4)
     @Test fun shortPutt100Hz() = check(100.0, 0.45, 0.25, 4.0, -0.5, seed = 5)
     @Test fun leftHanded200Hz() = check(200.0, 0.65, 0.33, 10.0, 1.0, lefty = true, seed = 6)
+
+    /** Face still turning at the pendulum bottom (sim: phi per downswing): the shock gives the face at contact. */
+    @Test fun faceAtShockNotAtCrossing() {
+        for ((delay, seed) in listOf(0.03 to 7, -0.02 to 8, 0.06 to 9)) {
+            val down = 0.33; val face = 3.0
+            val p = simulate(100.0, 0.66, down, 10.0, face, seed = seed, shockAfter = delay)!!
+            assertTrue("shock found ($delay)", p.shock)
+            assertEquals("face at contact ($delay)", face * (1 + delay / down), p.faceDeg, 0.4)
+            assertEquals("down time ($delay)", (down + delay) * 1000, p.downMs.toDouble(), 15.0)
+        }
+        val p = simulate(100.0, 0.66, 0.33, 10.0, 3.0, seed = 10, shockAfter = 0.2)!! // too late: not the ball
+        assertTrue(!p.shock); assertEquals(3.0, p.faceDeg, 0.4)
+    }
 
     @Test fun stillWatchGivesNothing() {
         var out: Putt? = null
