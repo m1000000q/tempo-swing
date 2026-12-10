@@ -53,6 +53,7 @@ class PuttActivity : Activity(), SensorEventListener {
             settings.leftHanded,
             onState = { s -> runOnUiThread { screen.state = s; if (s == PuttDetector.State.ARMED && active) buzz(longArrayOf(0, 25)); screen.invalidate() } },
             onPutt = { p -> runOnUiThread { onPutt(p) } },
+            onReject = { why, p -> runOnUiThread { onReject(why, p) } },
         )
         screen = PuttScreen(this).apply {
             putts = this@PuttActivity.putts
@@ -105,20 +106,28 @@ class PuttActivity : Activity(), SensorEventListener {
         putts.add(p); settings.savePutts(putts, this)
         // keep recording 1 s after impact (the hit on the ball shows up there), then save the raw data
         screen.postDelayed({ saveRaw(p.ts, detector.rawCsv()) }, 1000)
-        screen.last = p; screen.invalidate()
+        screen.last = p; screen.note = null; screen.invalidate()
         // one soft buzz when the face is within 1°, two when it is off
         buzz(if (abs(p.faceDeg) <= 1.0) longArrayOf(0, 50) else longArrayOf(0, 50, 90, 50))
     }
 
+    /** Not taken as a putt: say so (one long buzz) and keep its data, to see why on the phone. */
+    private fun onReject(why: String, p: Putt) {
+        val ts = System.currentTimeMillis()
+        screen.note = "Descartado: $why"; screen.invalidate()
+        buzz(longArrayOf(0, 300))
+        screen.postDelayed({ saveRaw(ts, detector.rawCsv(), why) }, 1000)
+    }
+
     /** Keeps the raw data of the last 30 putts on the watch, and sends each one to the phone. */
-    private fun saveRaw(ts: Long, csv: String) {
+    private fun saveRaw(ts: Long, csv: String, rejected: String? = null) {
         try {
             val dir = File(filesDir, "putt_raw").apply { mkdirs() }
             File(dir, "$ts.csv").writeText(csv)
             dir.listFiles()?.sortedBy { it.name }?.dropLast(30)?.forEach { f ->
                 f.delete(); f.nameWithoutExtension.toLongOrNull()?.let { PhoneSync.deletePuttRaw(this, it) }
             }
-            PhoneSync.pushPuttRaw(this, ts, csv)
+            PhoneSync.pushPuttRaw(this, ts, csv, rejected)
         } catch (_: Exception) {}
     }
 
@@ -143,6 +152,8 @@ class PuttScreen(ctx: Context) : View(ctx) {
     var last: Putt? = null
     var putts: List<Putt> = emptyList()
     var message: String? = null
+    /** Last discarded movement, shown until the next putt. */
+    var note: String? = null
     private val es = Locale("es", "ES")
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -204,7 +215,9 @@ class PuttScreen(ctx: Context) : View(ctx) {
             val sd = if (f.size > 1) sqrt(f.sumOf { (it - m) * (it - m) } / (f.size - 1)) else 0.0
             text(c, String.format(es, "%d putts · cara %+.1f° ± %.1f", putts.size, m, sd), cx, 84 * u, 4.3f * u, GREY)
         }
-        if (active && hz > 0) text(c, "$hz Hz", cx, 91 * u, 3.8f * u, DIM)
+        val n = note
+        if (n != null) text(c, n, cx, 91 * u, 4.3f * u, AMBER)
+        else if (active && hz > 0) text(c, "$hz Hz", cx, 91 * u, 3.8f * u, DIM)
     }
 
     private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, isBold: Boolean = false) {

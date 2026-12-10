@@ -37,8 +37,11 @@ object PhoneSync {
     }
 
     /** Accelerometer + gyro around one putt (t_s,ax,ay,az,gx,gy,gz). */
-    fun pushPuttRaw(ctx: Context, ts: Long, csv: String) = put(ctx) {
-        PutDataMapRequest.create("/putt_raw/$ts").apply { dataMap.putString("csv", csv); dataMap.putLong("ts", ts) }
+    fun pushPuttRaw(ctx: Context, ts: Long, csv: String, rejected: String? = null) = put(ctx) {
+        PutDataMapRequest.create("/putt_raw/$ts").apply {
+            dataMap.putString("csv", csv); dataMap.putLong("ts", ts)
+            rejected?.let { dataMap.putString("rejected", it) }
+        }
     }
 
     fun deletePuttRaw(ctx: Context, ts: Long) = delete(ctx, "/putt_raw/$ts")

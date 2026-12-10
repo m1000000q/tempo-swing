@@ -41,7 +41,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     /** 0 = swing tempo, 1 = putt. */
     private var mode = 0
     private var putts: List<Putt> = emptyList()
-    private val puttRaws = HashMap<Long, String>()
+    /** Raw data per movement: csv and, for discarded ones, the reason. */
+    private val puttRaws = HashMap<Long, Pair<String, String?>>()
     private var puttUpdated = 0L
     private var puttSel = -1
     private lateinit var title: TextView
@@ -103,7 +104,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 } else if (path == "/putts") {
                     putts = parsePutts(map.getString("putts") ?: ""); puttUpdated = map.getLong("updated")
                 } else if (path.startsWith("/putt_raw/")) {
-                    puttRaws[map.getLong("ts")] = map.getString("csv") ?: ""
+                    puttRaws[map.getLong("ts")] = (map.getString("csv") ?: "") to map.getString("rejected")
                 } else if (path.startsWith("/raw/")) {
                     val ts = map.getLong("ts")
                     parseRaw(ts, map.getString("rejected"), map.getString("csv") ?: "")?.let { raws[ts] = it }
@@ -444,8 +445,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 })
             })
             files.add(File(dir, "putts_crudos.csv").apply {
-                writeText("ts,t_s,ax,ay,az,gx,gy,gz\n" + puttRaws.toSortedMap().entries.joinToString("") { (ts, csv) ->
-                    csv.lines().drop(1).filter { it.isNotBlank() }.joinToString("") { "$ts,$it\n" }
+                writeText("ts,descartado,t_s,ax,ay,az,gx,gy,gz\n" + puttRaws.toSortedMap().entries.joinToString("") { (ts, v) ->
+                    v.first.lines().drop(1).filter { it.isNotBlank() }.joinToString("") { "$ts,${v.second ?: ""},$it\n" }
                 })
             })
         }

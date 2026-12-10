@@ -42,6 +42,8 @@ class PuttDetector(
     var leftHanded: Boolean = false,
     private val onState: (State) -> Unit = {},
     private val onPutt: (Putt) -> Unit = {},
+    /** A stroke-like movement that was not taken as a putt, with the reason (Spanish, short). */
+    private val onReject: (String, Putt) -> Unit = { _, _ -> },
 ) {
     enum class State { WAIT_STILL, ARMED, BACKSWING, DOWNSWING }
 
@@ -162,7 +164,8 @@ class PuttDetector(
                     )
                     stillStart = -1.0
                     setState(State.WAIT_STILL)
-                    if (plausible(p)) onPutt(p)
+                    val why = rejectReason(p)
+                    if (why == null) onPutt(p) else if (p.backDeg >= 1.5) onReject(why, p)
                 } else if (t - tTop > 2.0) abort()
                 else { thetaPrev = th; facePrev = face; sPrev = s }
             }
@@ -175,12 +178,21 @@ class PuttDetector(
     }
 
     /**
-     * Rejects what is not a stroke. From real sessions: grabbing the putter or a jolt gives a 1.5–2.5°
-     * "backswing" in 0.15–0.3 s, settling the putter ~3° with almost no speed; real putts had
-     * 5.5–13° in 0.7–0.9 s.
+     * Why this is not a putt, or null if it is. From real sessions: grabbing the putter or a jolt gives
+     * a 1.5–2.5° "backswing" in 0.15–0.3 s, settling the putter ~3°; real putts had 5.5–13° in 0.6–0.9 s.
+     * Speed is not used: opening the face with the hands lowers the measured pendulum speed, and a
+     * speed limit dropped 3 of 5 deliberately open putts (2026-12-10).
      */
-    private fun plausible(p: Putt) = p.backMs in 350..2500 && p.downMs in 200..1500 &&
-        p.backDeg >= 3.5 && p.backDeg < 40 && p.speed >= 0.25 && abs(p.faceDeg) < 15 && p.tempo > 1.0 && p.tempo < 4.0
+    fun rejectReason(p: Putt): String? = when {
+        p.backDeg < 3.5 -> "subida muy corta"
+        p.backMs < 350 -> "subida muy rápida"
+        p.downMs < 200 -> "bajada muy rápida"
+        p.backMs > 2500 || p.downMs > 1500 -> "movimiento muy lento"
+        p.backDeg >= 40 -> "no parece un putt"
+        abs(p.faceDeg) >= 20 -> "cara fuera de rango"
+        p.tempo < 0.7 || p.tempo > 5.0 -> "tempo fuera de rango"
+        else -> null
+    }
 
     private fun abort() { stillStart = -1.0; setState(State.WAIT_STILL) }
     private fun setState(s: State) { state = s; onState(s) }
