@@ -76,8 +76,9 @@ class PuttActivity : Activity(), SensorEventListener {
         if (active) {
             detector.leftHanded = settings.leftHanded
             detector.reset(); samples = 0; rateFrom = 0L
-            sm.registerListener(this, a, 5000) // 200 Hz
-            sm.registerListener(this, g, 5000)
+            // as fast as the watch allows (the Galaxy Watch4 gave 100 Hz at 5 ms)
+            sm.registerListener(this, a, SensorManager.SENSOR_DELAY_FASTEST)
+            sm.registerListener(this, g, SensorManager.SENSOR_DELAY_FASTEST)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             sm.unregisterListener(this)
@@ -102,7 +103,8 @@ class PuttActivity : Activity(), SensorEventListener {
     private fun onPutt(found: Putt) {
         val p = found.copy(ts = System.currentTimeMillis())
         putts.add(p); settings.savePutts(putts, this)
-        saveRaw(p.ts, detector.rawCsv())
+        // keep recording 1 s after impact (the hit on the ball shows up there), then save the raw data
+        screen.postDelayed({ saveRaw(p.ts, detector.rawCsv()) }, 1000)
         screen.last = p; screen.invalidate()
         // one soft buzz when the face is within 1°, two when it is off
         buzz(if (abs(p.faceDeg) <= 1.0) longArrayOf(0, 50) else longArrayOf(0, 50, 90, 50))

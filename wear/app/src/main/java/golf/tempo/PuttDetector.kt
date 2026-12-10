@@ -54,7 +54,7 @@ class PuttDetector(
         const val TRIGGER = 0.20      // rad/s: the stroke has started
         /** Shoulders (pivot) to putter head, m. */
         const val LEVER = 1.1
-        const val RAW_SECONDS = 4.0
+        const val RAW_SECONDS = 5.0
     }
 
     var state = State.WAIT_STILL; private set
@@ -174,8 +174,13 @@ class PuttDetector(
         String.format(Locale.US, "%.4f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f", r[0], r[1], r[2], r[3], r[4], r[5], r[6])
     }
 
-    private fun plausible(p: Putt) = p.backMs in 150..2500 && p.downMs in 80..1500 &&
-        p.backDeg > 1.5 && p.backDeg < 70 && abs(p.faceDeg) < 25 && p.tempo > 0.5 && p.tempo < 6
+    /**
+     * Rejects what is not a stroke. From real sessions: grabbing the putter or a jolt gives a 1.5–2.5°
+     * "backswing" in 0.15–0.3 s, settling the putter ~3° with almost no speed; real putts had
+     * 5.5–13° in 0.7–0.9 s.
+     */
+    private fun plausible(p: Putt) = p.backMs in 350..2500 && p.downMs in 200..1500 &&
+        p.backDeg >= 3.5 && p.backDeg < 40 && p.speed >= 0.25 && abs(p.faceDeg) < 15 && p.tempo > 1.0 && p.tempo < 4.0
 
     private fun abort() { stillStart = -1.0; setState(State.WAIT_STILL) }
     private fun setState(s: State) { state = s; onState(s) }
