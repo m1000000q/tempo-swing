@@ -15,6 +15,15 @@ import java.util.Locale
 class SettingsActivity : Activity() {
     private val es = Locale("es", "ES")
 
+    private var pathNote: TextView? = null
+
+    override fun onResume() {
+        super.onResume()
+        val s = Settings(this)
+        pathNote?.text = if (s.pathOffset.isNaN()) "Path sin calibrar: 5 putts rectos siguiendo una línea."
+            else String.format(Locale("es", "ES"), "Path calibrado (± %.1f°). Recalibrá si movés el reloj en el grip.", s.pathSpread)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val s = Settings(this)
@@ -72,6 +81,18 @@ class SettingsActivity : Activity() {
         }
         col.addView(hand)
         col.addView(label("Cambia el signo de la cara (abierta / cerrada).", 11f))
+
+        val calib = TextView(this).apply {
+            textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+            background = GradientDrawable().apply { setColor(Color.rgb(40, 40, 40)); cornerRadius = 22 * d }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * d).toInt() }
+            text = "Putt: calibrar path"
+            setOnClickListener { startActivity(android.content.Intent(this@SettingsActivity, PuttActivity::class.java).putExtra(PuttActivity.CALIBRATE, true)) }
+        }
+        col.addView(calib)
+        pathNote = label("", 11f).also { col.addView(it) }
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); isVerticalScrollBarEnabled = false; addView(col) })
     }
 }

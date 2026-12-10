@@ -30,6 +30,14 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("leftHanded", false)
         set(v) { p.edit().putBoolean("leftHanded", v).apply() }
 
+    /** Putt path calibration: raw direction of a straight putt (deg) and its spread; NaN = not calibrated. */
+    var pathOffset: Double
+        get() = p.getString("pathOffset", null)?.toDoubleOrNull() ?: Double.NaN
+        set(v) { p.edit().putString("pathOffset", if (v.isNaN()) null else v.toString()).apply() }
+    var pathSpread: Double
+        get() = p.getString("pathSpread", null)?.toDoubleOrNull() ?: Double.NaN
+        set(v) { p.edit().putString("pathSpread", if (v.isNaN()) null else v.toString()).apply() }
+
     fun putts(): MutableList<Putt> = parsePutts(p.getString("putts", "") ?: "")
 
     fun savePutts(list: List<Putt>, ctx: Context? = null) {

@@ -23,7 +23,8 @@ class PuttDetectorTest {
     }
 
     private fun simulate(hz: Double, back: Double, down: Double, ampDeg: Double, faceDeg: Double,
-                         lefty: Boolean = false, seed: Int = 1, shockAfter: Double? = null): Putt? {
+                         lefty: Boolean = false, seed: Int = 1, shockAfter: Double? = null,
+                         pathDeg: Double = 0.0, pathOffset: Double = Double.NaN): Putt? {
         val a = Math.toRadians(ampDeg); val phi = Math.toRadians(faceDeg)
         val uTrue = doubleArrayOf(cos(0.7), sin(0.7), 0.0)
         val mount = mul(axisAngle(doubleArrayOf(0.0, 0.0, 1.0), 0.5), axisAngle(doubleArrayOf(1.0, 0.0, 0.0), 1.2))
@@ -31,7 +32,7 @@ class PuttDetectorTest {
         fun noise(s: Double) = s * sqrt(-2 * kotlin.math.ln(rnd.nextDouble().coerceAtLeast(1e-12))) * cos(2 * PI * rnd.nextDouble())
         val gb = doubleArrayOf(0.004, -0.006, 0.003)
         var out: Putt? = null
-        val d = PuttDetector(lefty, onPutt = { out = it })
+        val d = PuttDetector(lefty, pathOffset, onPutt = { out = it })
         val t0 = 1.5; val tTop = t0 + back; val tEnd = tTop + 1.6 * down
         val dt = 1 / hz
         var qPrev: DoubleArray? = null
@@ -44,7 +45,12 @@ class PuttDetectorTest {
                 t < tEnd -> { val x = (t - tTop) / down; th = a * cos(PI / 2 * x); ph = phi * x }
                 else -> { th = a * cos(PI / 2 * 1.6); ph = phi * 1.6 }
             }
-            val q = mul(axisAngle(doubleArrayOf(0.0, 0.0, 1.0), ph), mul(axisAngle(uTrue, th), mount))
+            // path: the swing plane turns about the vertical during the downswing, by pathDeg at impact
+            val al = if (t < tTop) 0.0 else Math.toRadians(pathDeg) * ((t - tTop) / down).coerceAtMost(1.6)
+            val z = doubleArrayOf(0.0, 0.0, 1.0)
+            val swing = mul(axisAngle(z, al), mul(axisAngle(uTrue, th), axisAngle(z, -al)))
+            // the face turns with the hands, about the club (not the whole pendulum about the vertical)
+            val q = mul(swing, mul(axisAngle(z, ph), mount))
             qPrev?.let { qp ->
                 val dq = mul(conj(qp), q).let { if (it[0] < 0) DoubleArray(4) { k -> -it[k] } else it }
                 val vn = sqrt(dq[1] * dq[1] + dq[2] * dq[2] + dq[3] * dq[3])
@@ -92,6 +98,21 @@ class PuttDetectorTest {
         assertTrue(!p.shock); assertEquals(3.0, p.faceDeg, 0.4)
     }
 
+    /** Calibrate with straight putts, then a putt whose head moves 2° left (out-to-in) at impact. */
+    @Test fun pathAfterCalibration() {
+        val raws = (1..5).map { simulate(100.0, 0.66, 0.33, 10.0, 0.5 * (it - 3), seed = 20 + it)!!.pathRaw }
+        val (offset, spread) = pathCalibration(raws)
+        assertTrue("spread $spread", spread < 1.0) // gyro noise at 100 Hz: about ±0.5° per putt
+        for ((path, seed) in listOf(2.0 to 30, -3.0 to 31, 0.0 to 32)) {
+            val p = simulate(100.0, 0.66, 0.33, 10.0, 1.0, seed = seed, pathDeg = path, pathOffset = offset)!!
+            assertEquals("path $path", path, p.pathDeg, 1.0)
+            assertEquals("face with path $path", 1.0, p.faceDeg, 0.5)
+        }
+        val lefty = simulate(100.0, 0.66, 0.33, 10.0, 1.0, lefty = true, seed = 33, pathDeg = 2.0, pathOffset = offset)!!
+        assertEquals(-2.0, lefty.pathDeg, 1.0)
+        assertTrue(simulate(100.0, 0.66, 0.33, 10.0, 1.0, seed = 34)!!.pathDeg.isNaN())
+    }
+
     @Test fun stillWatchGivesNothing() {
         var out: Putt? = null
         val d = PuttDetector(onPutt = { out = it })
@@ -102,10 +123,13 @@ class PuttDetectorTest {
     }
 
     @Test fun encodeRoundTrip() {
-        val list = listOf(Putt(1.25, 2.1, 0.9, 10.5, 650, 310, 123L), Putt(-0.5, 1.9, 1.2, 14.0, 700, 360, 456L))
+        val list = listOf(Putt(1.25, 2.1, 0.9, 10.5, 650, 310, 123L), Putt(-0.5, 1.9, 1.2, 14.0, 700, 360, 456L, pathDeg = -1.75))
         val back = parsePutts(encodePutts(list))
         assertEquals(2, back.size)
         assertEquals(-0.5, back[1].faceDeg, 1e-9); assertEquals(456L, back[1].ts); assertEquals(650, back[0].backMs)
         assertEquals(true, abs(back[0].speed - 0.9) < 1e-9)
+        assertTrue(back[0].pathDeg.isNaN()); assertEquals(-1.75, back[1].pathDeg, 1e-9)
+        // putts saved by 0.13 (7 fields) still load
+        assertEquals(1, parsePutts("1.00,2.00,0.900,10.0,650,310,123").size)
     }
 }

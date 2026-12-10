@@ -181,6 +181,34 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             dialCard("Backswing", String.format(es, "%.0f°", back), "grados", back, 0.0, 30.0, null, null, "largo del péndulo") to 1f,
         ))
 
+        val paths = putts.map { it.pathDeg }.filter { !it.isNaN() }
+        body.addView(section("Path"))
+        if (paths.isEmpty()) body.addView(card().apply {
+            addView(text("Sin calibrar", 15f, P.INK, bold))
+            addView(text("En el reloj: Ajustes › Putt: calibrar path, y hacé 5 putts rectos siguiendo la línea de la alfombra " +
+                "con la cara cuadrada. Recalibrá cada vez que vuelvas a atar el reloj.", 13f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+        }) else {
+            val pm = paths.average()
+            val psd = if (paths.size > 1) Math.sqrt(paths.sumOf { (it - pm) * (it - pm) } / (paths.size - 1)) else 0.0
+            body.addView(card().apply {
+                addView(LinearLayout(this@MainActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(text("Path medio", 13f, P.MUTED, medium))
+                        addView(text(String.format(es, "%+.1f°", pm), 30f, bandColor(pathBand(pm)), bold))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(chip(String.format(es, "%s · ± %.1f°", pathLabel(pm), psd), Color.argb(24, 18, 33, 24), P.INK))
+                })
+                addView(FaceChart(this@MainActivity).apply {
+                    path = true; putts = this@MainActivity.putts; selected = puttSel
+                    onSelect = { puttSel = it; render() }
+                }, LinearLayout.LayoutParams(-1, dp(190)))
+                addView(text("Hacia dónde iba la cabeza en el impacto respecto a la línea calibrada. + fuera-dentro (hacia la izquierda), " +
+                    "− dentro-fuera (hacia la derecha), para diestros.", 12f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+
         body.addView(section("Cara por putt"))
         body.addView(card().apply {
             addView(FaceChart(this@MainActivity).apply {
@@ -223,8 +251,15 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                     if (faceBand(pt.faceDeg) == Band.GOOD) Color.argb(30, 36, 160, 94) else Color.argb(28, 222, 78, 64),
                     if (faceBand(pt.faceDeg) == Band.GOOD) P.DEEP else P.RED))
             })
+            addView(card().apply {
+                addView(TopView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg }, LinearLayout.LayoutParams(-1, dp(150)))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             addView(rowTop(
+                puttTile("Path", if (pt.pathDeg.isNaN()) "—" else String.format(es, "%.1f", Math.abs(pt.pathDeg)), "°",
+                    if (pt.pathDeg.isNaN()) "sin calibrar" else pathLabel(pt.pathDeg).lowercase(es)) to 1f,
                 puttTile("Tempo", String.format(es, "%.1f", pt.tempo), ": 1", "${pt.backMs} / ${pt.downMs} ms") to 1f,
+            ))
+            addView(rowTop(
                 puttTile("Velocidad", String.format(es, "%.2f", pt.speed), "m/s", "estimada") to 1f,
                 puttTile("Backswing", String.format(es, "%.0f", pt.backDeg), "°", "del péndulo") to 1f,
             ))
@@ -439,8 +474,9 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         val files = arrayListOf(a, b)
         if (putts.isNotEmpty()) {
             files.add(File(dir, "putts.csv").apply {
-                writeText("n,fecha,cara_deg,cara,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg\n" + putts.withIndex().joinToString("\n") { (i, p) ->
+                writeText("n,fecha,cara_deg,cara,path_deg,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg\n" + putts.withIndex().joinToString("\n") { (i, p) ->
                     "${i + 1},${if (p.ts > 0) fmt.format(Date(p.ts)) else ""},${String.format(Locale.US, "%.2f", p.faceDeg)},${faceLabel(p.faceDeg).lowercase(Locale.US)}," +
+                        "${if (p.pathDeg.isNaN()) "" else String.format(Locale.US, "%.2f", p.pathDeg)},"  +
                         "${String.format(Locale.US, "%.2f", p.tempo)},${p.backMs},${p.downMs},${String.format(Locale.US, "%.3f", p.speed)},${String.format(Locale.US, "%.1f", p.backDeg)}"
                 })
             })

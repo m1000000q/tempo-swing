@@ -14,6 +14,7 @@ import kotlin.math.sqrt
  * A putt as measured with the watch strapped to the grip.
  * faceDeg: face rotation at impact relative to address, + closed / − open (already flipped for lefties).
  * Impact = the shock of the ball on the accelerometer, or the pendulum back at its address angle if none.
+ * path: see [pathDeg]; the target line comes from a calibration (straight putts along a line).
  * speed: estimated head speed in m/s (pendulum angular speed × [PuttDetector.LEVER]).
  */
 data class Putt(
@@ -21,16 +22,25 @@ data class Putt(
     val backMs: Int, val downMs: Int, val ts: Long = 0,
     /** Impact taken from the accelerometer shock of the ball (false: pendulum back at address). */
     val shock: Boolean = false,
+    /**
+     * Path: direction the head moves at impact against the target line, same sign as the face
+     * (+ to the left = out-to-in for a right-hander, − in-to-out). NaN until the path is calibrated.
+     */
+    val pathDeg: Double = Double.NaN,
+    /** Uncalibrated direction (deg, watch frame), for the calibration. Not stored. */
+    val pathRaw: Double = Double.NaN,
 )
 
-/** Same text format on watch and phone: face,tempo,speed,back,backMs,downMs,ts,shock(0/1);... */
+/** Same text format on watch and phone: face,tempo,speed,back,backMs,downMs,ts,shock(0/1),path(NaN = none);... */
 fun encodePutts(list: List<Putt>) = list.joinToString(";") {
-    String.format(Locale.US, "%.2f,%.2f,%.3f,%.1f,%d,%d,%d,%d", it.faceDeg, it.tempo, it.speed, it.backDeg, it.backMs, it.downMs, it.ts, if (it.shock) 1 else 0)
+    String.format(Locale.US, "%.2f,%.2f,%.3f,%.1f,%d,%d,%d,%d,%.2f", it.faceDeg, it.tempo, it.speed, it.backDeg, it.backMs, it.downMs, it.ts,
+        if (it.shock) 1 else 0, it.pathDeg)
 }
 
 fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
     val f = it.split(",")
-    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong(), f.getOrNull(7) == "1") } catch (_: Exception) { null }
+    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong(), f.getOrNull(7) == "1",
+        f.getOrNull(8)?.toDoubleOrNull() ?: Double.NaN) } catch (_: Exception) { null }
 }.toMutableList()
 
 /**
@@ -44,6 +54,8 @@ fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBla
  */
 class PuttDetector(
     var leftHanded: Boolean = false,
+    /** Raw path direction of a straight putt (deg), from the calibration; NaN: no path. */
+    var pathOffset: Double = Double.NaN,
     private val onState: (State) -> Unit = {},
     private val onPutt: (Putt) -> Unit = {},
     /** A stroke-like movement that was not taken as a putt, with the reason (Spanish, short). */
@@ -65,6 +77,8 @@ class PuttDetector(
         const val SHOCK_JUMP = 6.0
         const val SHOCK_BEFORE = 0.04
         const val SHOCK_AFTER = 0.08
+        /** Path: head direction averaged over this long before impact (s). */
+        const val PATH_WINDOW = 0.08
     }
 
     var state = State.WAIT_STILL; private set
@@ -82,7 +96,7 @@ class PuttDetector(
     private val u = DoubleArray(3)
     private var tStart = 0.0; private var tTop = 0.0; private var thetaMax = 0.0
     private var thetaPrev = 0.0; private var facePrev = 0.0; private var sPrev = 0.0
-    /** Downswing samples (t, face, |a|), to find the shock of the ball around the crossing. */
+    /** Downswing samples (t, face, |a|, head velocity x, y), to find the shock of the ball around the crossing. */
     private val near = ArrayDeque<DoubleArray>()
     /** The putt as measured when the pendulum crossed its address angle, waiting for the shock. */
     private var cross: Putt? = null; private var tCross = 0.0
@@ -161,8 +175,8 @@ class PuttDetector(
 
             State.DOWNSWING -> {
                 q = integrate(q, w, dt)
-                val th = swingAngle(); val face = faceAngle(); val s = swingRate(w)
-                near.addLast(doubleArrayOf(t, face, norm(a)))
+                val th = swingAngle(); val face = faceAngle(); val s = swingRate(w); val v = headVel(w)
+                near.addLast(doubleArrayOf(t, face, norm(a), v[0], v[1]))
                 while (near.size > 2 && t - near.first()[0] > 0.25) near.removeFirst()
                 if (cross == null) {
                     if (th <= 0) {
@@ -212,7 +226,13 @@ class PuttDetector(
             val back = tTop - tStart; val down = tImp - tTop
             p = c.copy(faceDeg = Math.toDegrees(before[1]), tempo = back / down, downMs = (down * 1000).toInt(), shock = true)
         }
-        if (leftHanded) p = p.copy(faceDeg = -p.faceDeg)
+        // path: mean head velocity over the last 80 ms before impact (one gyro sample alone is ±0.7° of noise)
+        val tEnd = if (k >= 1) near[k - 1][0] else tCross
+        var vx = 0.0; var vy = 0.0
+        for (r in near) if (r[0] > tEnd - PATH_WINDOW && r[0] <= tEnd + 1e-6) { vx += r[3]; vy += r[4] }
+        p = p.copy(pathRaw = if (vx == 0.0 && vy == 0.0) Double.NaN else Math.toDegrees(atan2(vy, vx)))
+        if (!pathOffset.isNaN()) p = p.copy(pathDeg = Math.toDegrees(wrap(Math.toRadians(p.pathRaw - pathOffset))))
+        if (leftHanded) p = p.copy(faceDeg = -p.faceDeg, pathDeg = -p.pathDeg)
         cross = null
         stillStart = -1.0
         setState(State.WAIT_STILL)
@@ -241,6 +261,13 @@ class PuttDetector(
         p.tempo < 0.7 || p.tempo > 5.0 -> "tempo fuera de rango"
         else -> null
     }
+
+    /**
+     * Horizontal direction the putter head moves (in the address frame, x/y; its angle is counter-clockwise from above): the
+     * head hangs below the pivot, so it moves perpendicular to the horizontal part of the rotation.
+     * Turning about the vertical (the face) does not change it.
+     */
+    private fun headVel(w: DoubleArray): DoubleArray { val ww = rotate(q, w); return doubleArrayOf(-ww[1], ww[0]) }
 
     private fun abort() { stillStart = -1.0; cross = null; setState(State.WAIT_STILL) }
     private fun setState(s: State) { state = s; onState(s) }
@@ -330,3 +357,18 @@ internal fun qnorm(a: DoubleArray): DoubleArray {
 }
 
 internal fun norm(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+
+/** Angle to (−π, π]. */
+internal fun wrap(a: Double): Double { var x = a % (2 * PI); if (x > PI) x -= 2 * PI; if (x <= -PI) x += 2 * PI; return x }
+
+/**
+ * Path calibration from straight putts along a line: the target direction is the mean of their raw
+ * path directions (deg). Returns (offset, spread in deg).
+ */
+fun pathCalibration(raws: List<Double>): Pair<Double, Double> {
+    val x = raws.sumOf { cos(Math.toRadians(it)) }; val y = raws.sumOf { sin(Math.toRadians(it)) }
+    val mean = Math.toDegrees(atan2(y, x))
+    val dev = raws.map { Math.toDegrees(wrap(Math.toRadians(it - mean))) }
+    val sd = if (dev.size > 1) sqrt(dev.sumOf { it * it } / (dev.size - 1)) else 0.0
+    return mean to sd
+}

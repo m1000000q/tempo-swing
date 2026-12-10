@@ -25,9 +25,17 @@ import kotlin.math.sqrt
 
 /**
  * Putting sensor: the watch strapped to the grip. Shows the face angle at impact (open / closed),
- * the stroke tempo, the head speed and the backswing. Tap to start/stop, long-press to clear.
+ * the path, the stroke tempo and the head speed. Tap to start/stop, long-press to clear.
+ * Started with [CALIBRATE]: the next [CALIB_PUTTS] straight putts along a line set the path's target line.
  */
 class PuttActivity : Activity(), SensorEventListener {
+    companion object {
+        const val CALIBRATE = "calibrate"
+        const val CALIB_PUTTS = 5
+        /** A calibration whose putts spread more than this (deg) is not taken. */
+        const val CALIB_MAX_SPREAD = 4.0
+    }
+    private val calib = ArrayList<Double>()
     private lateinit var settings: Settings
     private lateinit var sm: SensorManager
     private var gyro: Sensor? = null
@@ -50,13 +58,15 @@ class PuttActivity : Activity(), SensorEventListener {
         @Suppress("DEPRECATION")
         vib = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         detector = PuttDetector(
-            settings.leftHanded,
+            settings.leftHanded, settings.pathOffset,
             onState = { s -> runOnUiThread { screen.state = s; if (s == PuttDetector.State.ARMED && active) buzz(longArrayOf(0, 25)); screen.invalidate() } },
             onPutt = { p -> runOnUiThread { onPutt(p) } },
             onReject = { why, p -> runOnUiThread { onReject(why, p) } },
         )
         screen = PuttScreen(this).apply {
             putts = this@PuttActivity.putts
+            calibrating = if (intent.getBooleanExtra(CALIBRATE, false)) 0 else -1
+            calibrated = !settings.pathOffset.isNaN()
             message = when {
                 settings.tournament -> "Modo torneo:\nanálisis apagado"
                 gyro == null || accel == null -> "Este reloj no tiene\nlos sensores necesarios"
@@ -76,6 +86,7 @@ class PuttActivity : Activity(), SensorEventListener {
         active = !active
         if (active) {
             detector.leftHanded = settings.leftHanded
+            detector.pathOffset = settings.pathOffset
             detector.reset(); samples = 0; rateFrom = 0L
             // as fast as the watch allows (the Galaxy Watch4 gave 100 Hz at 5 ms)
             sm.registerListener(this, a, SensorManager.SENSOR_DELAY_FASTEST)
@@ -106,9 +117,31 @@ class PuttActivity : Activity(), SensorEventListener {
         putts.add(p); settings.savePutts(putts, this)
         // keep recording 1 s after impact (the hit on the ball shows up there), then save the raw data
         screen.postDelayed({ saveRaw(p.ts, detector.rawCsv()) }, 1000)
-        screen.last = p; screen.note = null; screen.invalidate()
+        screen.last = p; screen.note = null
+        if (screen.calibrating >= 0) { calibrate(p); screen.invalidate(); return }
+        screen.invalidate()
         // one soft buzz when the face is within 1°, two when it is off
         buzz(if (abs(p.faceDeg) <= 1.0) longArrayOf(0, 50) else longArrayOf(0, 50, 90, 50))
+    }
+
+    /** One more straight putt for the path calibration; after [CALIB_PUTTS], keep it if they agree. */
+    private fun calibrate(p: Putt) {
+        if (p.pathRaw.isNaN()) return
+        calib.add(p.pathRaw); screen.calibrating = calib.size
+        if (calib.size < CALIB_PUTTS) { buzz(longArrayOf(0, 50)); return }
+        val (offset, spread) = pathCalibration(calib)
+        calib.clear()
+        if (spread > CALIB_MAX_SPREAD) {
+            screen.calibrating = 0
+            screen.note = String.format(Locale("es", "ES"), "Muy dispares (± %.1f°): otra vez", spread)
+            buzz(longArrayOf(0, 300)); return
+        }
+        settings.pathOffset = offset; settings.pathSpread = spread
+        detector.pathOffset = offset
+        screen.calibrating = -1; screen.calibrated = true
+        screen.last = null
+        screen.note = String.format(Locale("es", "ES"), "Path calibrado (± %.1f°)", spread)
+        buzz(longArrayOf(0, 80, 80, 80, 80, 80))
     }
 
     /** Not taken as a putt: say so (one long buzz) and keep its data, to see why on the phone. */
@@ -144,6 +177,10 @@ class PuttScreen(ctx: Context) : View(ctx) {
 
         fun faceColor(deg: Double) = abs(deg).let { if (it <= 1.0) GREEN else if (it <= 2.5) AMBER else RED }
         fun faceLabel(deg: Double) = if (abs(deg) < 0.25) "Cuadrada" else if (deg > 0) "Cerrada" else "Abierta"
+        fun pathColor(deg: Double) = abs(deg).let { if (it <= 2.0) GREEN else if (it <= 4.0) AMBER else RED }
+        /** "1,5° FD" fuera-dentro (+), "DF" dentro-fuera (−), no letters when straight. */
+        fun pathText(deg: Double) = String.format(Locale("es", "ES"), "%.1f°", abs(deg)) +
+            if (abs(deg) < 0.5) "" else if (deg > 0) " FD" else " DF"
     }
 
     var state = PuttDetector.State.WAIT_STILL
@@ -151,6 +188,9 @@ class PuttScreen(ctx: Context) : View(ctx) {
     var hz = 0
     var last: Putt? = null
     var putts: List<Putt> = emptyList()
+    /** Path calibration: putts done so far, or −1 when not calibrating. */
+    var calibrating = -1
+    var calibrated = false
     var message: String? = null
     /** Last discarded movement, shown until the next putt. */
     var note: String? = null
@@ -185,7 +225,13 @@ class PuttScreen(ctx: Context) : View(ctx) {
         text(c, status, cx, 16 * u, 5.5f * u, if (active && state == PuttDetector.State.ARMED) GREEN else GREY)
 
         val l = last
-        if (l == null) {
+        if (calibrating >= 0) {
+            text(c, "Calibrar path", cx, 30 * u, 7 * u, BLUE, true)
+            text(c, "$calibrating / ${PuttActivity.CALIB_PUTTS}", cx, 48 * u, 15 * u, Color.WHITE, true)
+            text(c, "Putts rectos siguiendo", cx, 60 * u, 5.5f * u, Color.WHITE)
+            text(c, "la línea de la alfombra", cx, 67 * u, 5.5f * u, Color.WHITE)
+            text(c, "cara cuadrada en el address", cx, 75 * u, 4.5f * u, GREY)
+        } else if (l == null) {
             text(c, "Atá el reloj al grip", cx, 44 * u, 7 * u, Color.WHITE, true)
             text(c, "y hacé un putt", cx, 54 * u, 7 * u, Color.WHITE, true)
             text(c, "Mantené apretado: borrar", cx, 72 * u, 4.5f * u, GREY)
@@ -194,19 +240,34 @@ class PuttScreen(ctx: Context) : View(ctx) {
             text(c, String.format(es, "%.1f°", abs(l.faceDeg)), cx, 42 * u, 17 * u, Color.WHITE, true)
             text(c, faceLabel(l.faceDeg), cx, 51 * u, 7 * u, faceColor(l.faceDeg), true)
 
-            // target line and the face (angle ×5 so it can be seen)
-            val y0 = 57 * u
+            // seen from above, target straight up: square face line and the face (angle ×5 so it can be seen)
+            val y0 = 59 * u
             p.strokeWidth = 0.8f * u; p.color = DIM
-            c.drawLine(12 * u, y0, 88 * u, y0, p)
+            c.drawLine(14 * u, y0, 86 * u, y0, p)
             val ang = Math.toRadians((l.faceDeg * 5).coerceIn(-12.0, 12.0))
             val len = 30 * u
             p.strokeWidth = 1.3f * u; p.color = faceColor(l.faceDeg)
             c.drawLine(cx - len * cos(ang).toFloat(), y0 + len * sin(ang).toFloat(), cx + len * cos(ang).toFloat(), y0 - len * sin(ang).toFloat(), p)
+            // the path: where the head was moving (×5 too), + to the left
+            if (!l.pathDeg.isNaN()) {
+                val pa = Math.toRadians((l.pathDeg * 5).coerceIn(-40.0, 40.0))
+                val r = 4.5f * u; val dx = (-r * sin(pa)).toFloat(); val dy = (-r * cos(pa)).toFloat()
+                p.strokeWidth = 1f * u; p.color = pathColor(l.pathDeg)
+                c.drawLine(cx - dx, y0 - dy, cx + dx, y0 + dy, p)
+                val hx = cx + dx; val hy = y0 + dy; val back = Math.PI / 2 - pa
+                for (s in listOf(-0.5, 0.5)) {
+                    val a2 = back + s
+                    c.drawLine(hx, hy, hx + (2.2f * u * cos(a2)).toFloat(), hy + (2.2f * u * sin(a2)).toFloat(), p)
+                }
+            }
 
-            text(c, "Tempo", 32 * u, 66 * u, 4.5f * u, GREY)
-            text(c, String.format(es, "%.1f:1", l.tempo), 32 * u, 75 * u, 9 * u, Color.WHITE, true)
-            text(c, "Vel. m/s", 68 * u, 66 * u, 4.5f * u, GREY)
-            text(c, String.format(es, "%.2f", l.speed), 68 * u, 75 * u, 9 * u, Color.WHITE, true)
+            text(c, "Tempo", 24 * u, 67 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%.1f:1", l.tempo), 24 * u, 75 * u, 7.5f * u, Color.WHITE, true)
+            text(c, "Path", cx, 67 * u, 4.3f * u, GREY)
+            if (l.pathDeg.isNaN()) text(c, if (calibrated) "—" else "calibrar", cx, 75 * u, 5f * u, DIM, true)
+            else text(c, pathText(l.pathDeg), cx, 75 * u, 7.5f * u, pathColor(l.pathDeg), true)
+            text(c, "Vel. m/s", 76 * u, 67 * u, 4.3f * u, GREY)
+            text(c, String.format(es, "%.2f", l.speed), 76 * u, 75 * u, 7.5f * u, Color.WHITE, true)
         }
         // session line
         if (putts.isNotEmpty()) {

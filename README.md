@@ -8,10 +8,13 @@ App de Wear OS (Galaxy Watch4 o más nuevo) con tres pantallas:
   Mantener apretada la pantalla vuelve a descargar el campo.
 - **Tempo**: giroscopio a 200 Hz. Detecta address, tope e impacto y da el ratio subida:bajada
   (referencia 3:1) con un consejo corto.
-- **Putt**: con el reloj atado al grip del putter, acelerómetro + giroscopio a 200 Hz. En el address
-  toma la vertical; integra el giro y en el impacto (el péndulo vuelve al ángulo del address) da el
-  ángulo de la cara (abierta / cerrada), el tempo del putt, la velocidad estimada de la cabeza y el
-  largo del backswing. Diestro / zurdo en Ajustes.
+- **Putt**: con el reloj atado al grip del putter, acelerómetro + giroscopio (lo más rápido que dé
+  el reloj; el Galaxy Watch4 da 100 Hz). En el address toma la vertical; integra el giro y en el
+  impacto (el golpe de la bola en el acelerómetro o, si no se ve, el péndulo de vuelta al ángulo del
+  address) da el ángulo de la cara (abierta / cerrada), el path, el tempo del putt, la velocidad
+  estimada de la cabeza y el largo del backswing. El path necesita una calibración (Ajustes › Putt:
+  calibrar path: 5 putts rectos siguiendo una línea), que se repite cada vez que se ata el reloj.
+  Diestro / zurdo en Ajustes.
 
 - **App del celular** (`wear/mobile`): lee lo que sincroniza el reloj (swings y datos crudos del
   giroscopio) por la capa de datos de Wear OS. Muestra resumen, gráfico de proporción sobre tu rango,

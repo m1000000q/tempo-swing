@@ -40,7 +40,8 @@ class ScreenshotTest {
         val putts = (0 until 18).map { i ->
             val face = r.nextGaussian() * 1.2 + 0.3
             val back = 600 + r.nextInt(150); val down = (back / (1.8 + r.nextDouble() * 0.6)).toInt()
-            Putt(face, back.toDouble() / down, 0.8 + r.nextDouble() * 0.6, 8 + r.nextDouble() * 8, back, down, 1796670640011L + i * 30_000L)
+            Putt(face, back.toDouble() / down, 0.8 + r.nextDouble() * 0.6, 8 + r.nextDouble() * 8, back, down, 1796670640011L + i * 30_000L,
+                1.2 + r.nextGaussian() * 1.8)
         }
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.showPutts(putts, 1796670640011L)

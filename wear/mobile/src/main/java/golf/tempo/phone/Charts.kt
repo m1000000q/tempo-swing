@@ -266,14 +266,19 @@ class TraceView(ctx: Context) : View(ctx) {
  * Face angle of each putt as a bar from the square line: up closed, down open, with the ±1° band.
  * Tap one to open it.
  */
+/** One bar per putt, + up / − down: the face by default, or the path ([path] = true). */
 class FaceChart(ctx: Context) : View(ctx) {
     var putts: List<Putt> = emptyList(); set(v) { field = v; invalidate() }
+    var path = false; set(v) { field = v; invalidate() }
+    private fun value(pt: Putt) = if (path) pt.pathDeg else pt.faceDeg
+    private fun bandOf(v: Double) = if (path) pathBand(v) else faceBand(v)
     var selected = -1; set(v) { field = v; invalidate() }
     var onSelect: (Int) -> Unit = {}
     private val shown = 30
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = ctx.resources.displayMetrics.density
-    private val lim = 4.0
+    private val lim get() = if (path) 8.0 else 4.0
+    private val good get() = if (path) 2.0 else 1.0
     private val left get() = 34 * d
     private val right get() = 6 * d
     private val first get() = (putts.size - shown).coerceAtLeast(0)
@@ -284,30 +289,31 @@ class FaceChart(ctx: Context) : View(ctx) {
         val h = height - top - bottom
         fun y(v: Double) = top + ((lim - v.coerceIn(-lim, lim)) / (2 * lim) * h).toFloat()
         p.style = Paint.Style.FILL; p.color = Color.argb(110, 205, 238, 214)
-        c.drawRoundRect(RectF(left, y(1.0), width - right, y(-1.0)), 8 * d, 8 * d, p)
+        c.drawRoundRect(RectF(left, y(good), width - right, y(-good)), 8 * d, 8 * d, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * d; p.color = Color.argb(160, 18, 33, 24)
         c.drawLine(left, y(0.0), width - right, y(0.0), p)
         p.style = Paint.Style.FILL; p.textSize = 10.5f * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.RIGHT; p.color = P.MUTED
-        for (v in listOf(-3.0, -1.0, 1.0, 3.0)) c.drawText(String.format(es, "%+.0f°", v), left - 6 * d, y(v) + 4 * d, p)
+        for (v in if (path) listOf(-6.0, -2.0, 2.0, 6.0) else listOf(-3.0, -1.0, 1.0, 3.0)) c.drawText(String.format(es, "%+.0f°", v), left - 6 * d, y(v) + 4 * d, p)
         p.textAlign = Paint.Align.LEFT; p.textSize = 10 * d
-        c.drawText("cerrada", left + 4 * d, top - 8 * d, p)
-        c.drawText("abierta", left + 4 * d, height - 8 * d, p)
+        c.drawText(if (path) "fuera-dentro" else "cerrada", left + 4 * d, top - 8 * d, p)
+        c.drawText(if (path) "dentro-fuera" else "abierta", left + 4 * d, height - 8 * d, p)
         if (putts.isEmpty()) return
         val n = putts.size - first; val s = slot()
         val bw = (s * 0.6f).coerceIn(4 * d, 16 * d)
         for (k in 0 until n) {
-            val i = first + k; val pt = putts[i]
+            val i = first + k; val pt = putts[i]; val v = value(pt)
+            if (v.isNaN()) continue
             val x = left + s * (k + 0.5f)
-            val a = y(pt.faceDeg); val z = y(0.0)
+            val a = y(v); val z = y(0.0)
             val rect = RectF(x - bw / 2, minOf(a, z) - 1.5f * d, x + bw / 2, maxOf(a, z) + 1.5f * d)
-            p.color = when (faceBand(pt.faceDeg)) { Band.GOOD -> P.DEEP; Band.NEAR -> P.AMBER; Band.OUT -> P.RED }
+            p.color = when (bandOf(v)) { Band.GOOD -> P.DEEP; Band.NEAR -> P.AMBER; Band.OUT -> P.RED }
             if (selected >= 0 && i != selected) p.alpha = 140
             c.drawRoundRect(rect, bw / 2, bw / 2, p); p.alpha = 255
             if (i == selected) {
-                val label = String.format(es, "%+.1f°", pt.faceDeg)
+                val label = String.format(es, "%+.1f°", v)
                 p.textSize = 11 * d; p.typeface = BOLD; p.textAlign = Paint.Align.CENTER
                 val tw = p.measureText(label) + 12 * d
-                val up = pt.faceDeg >= 0
+                val up = v >= 0
                 val by = if (up) rect.top - 6 * d else rect.bottom + 26 * d
                 val bx = x.coerceIn(left + tw / 2, width - tw / 2 - 2 * d)
                 p.color = P.INK; c.drawRoundRect(RectF(bx - tw / 2, by - 20 * d, bx + tw / 2, by), 10 * d, 10 * d, p)
@@ -322,5 +328,42 @@ class FaceChart(ctx: Context) : View(ctx) {
             onSelect(first + k)
         }
         return true
+    }
+}
+
+/**
+ * One putt seen from above, target up: the square line, the face (angle ×4) and the path arrow (×4).
+ * Face + closed and path + out-to-in both turn to the left, as in the numbers.
+ */
+class TopView(ctx: Context) : View(ctx) {
+    var face = 0.0; var path = Double.NaN
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = ctx.resources.displayMetrics.density
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f; val cy = height / 2f + 6 * d; val len = minOf(width * 0.32f, 120 * d)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+        // target line
+        p.color = Color.argb(70, 18, 33, 24); p.strokeWidth = 1.2f * d
+        p.pathEffect = android.graphics.DashPathEffect(floatArrayOf(5 * d, 5 * d), 0f)
+        c.drawLine(cx, 8 * d, cx, height - 8 * d, p); p.pathEffect = null
+        c.drawLine(cx - len, cy, cx + len, cy, p)
+        // face
+        val fa = Math.toRadians((face * 4).coerceIn(-30.0, 30.0))
+        p.color = bandColor(faceBand(face)); p.strokeWidth = 5 * d
+        c.drawLine(cx - len * cos(fa).toFloat(), cy + len * sin(fa).toFloat(), cx + len * cos(fa).toFloat(), cy - len * sin(fa).toFloat(), p)
+        // path
+        if (!path.isNaN()) {
+            val pa = Math.toRadians((path * 4).coerceIn(-40.0, 40.0)); val r = cy - 14 * d
+            val dx = (-r * sin(pa)).toFloat(); val dy = (-r * cos(pa)).toFloat()
+            p.color = P.INK; p.strokeWidth = 2.5f * d
+            c.drawLine(cx - dx * 0.8f, cy - dy * 0.8f, cx + dx, cy + dy, p)
+            val back = Math.PI / 2 - pa
+            for (s in listOf(-0.45, 0.45)) c.drawLine(cx + dx, cy + dy, cx + dx + (10 * d * cos(back + s)).toFloat(), cy + dy + (10 * d * sin(back + s)).toFloat(), p)
+        }
+        p.style = Paint.Style.FILL; p.textSize = 10 * d; p.color = P.MUTED; p.textAlign = Paint.Align.RIGHT
+        c.drawText("visto desde arriba · ángulos ×4", width - 4 * d, height - 4 * d, p)
+        p.textAlign = Paint.Align.LEFT
+        c.drawText("objetivo ↑", 4 * d, 14 * d, p)
     }
 }
