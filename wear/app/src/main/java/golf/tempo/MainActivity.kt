@@ -51,6 +51,7 @@ class MainActivity : Activity() {
         list.addView(button("Distancias", Color.rgb(10, 107, 52), Color.WHITE) { open(GpsActivity::class.java) })
         if (!tournament) {
             list.addView(button("Tempo", dark, Color.rgb(255, 210, 63)) { open(TempoActivity::class.java) })
+            list.addView(button("Putt", dark, Color.rgb(48, 209, 88)) { open(PuttActivity::class.java) })
             list.addView(button("Historial", dark, Color.WHITE) { open(HistoryActivity::class.java) })
             list.addView(button("Calibrar", dark, Color.WHITE) {
                 startActivity(Intent(this, TempoActivity::class.java).putExtra(TempoActivity.EXTRA_CALIBRATE, true))

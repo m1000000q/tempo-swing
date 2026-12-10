@@ -32,6 +32,22 @@ class ScreenshotTest {
         val raws2 = raws.mapValues { (_, r) -> if (r.rejected == "Bajada muy larga") Raw(r.ts, null, r.t, r.x, r.y, r.z, r.csv) else r }
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.show(swings, raws2, 2.5, 3.5, 1796670640011L)
+        save(a, "main")
+    }
+
+    @Test fun puttScreen() {
+        val r = java.util.Random(7)
+        val putts = (0 until 18).map { i ->
+            val face = r.nextGaussian() * 1.2 + 0.3
+            val back = 600 + r.nextInt(150); val down = (back / (1.8 + r.nextDouble() * 0.6)).toInt()
+            Putt(face, back.toDouble() / down, 0.8 + r.nextDouble() * 0.6, 8 + r.nextDouble() * 8, back, down, 1796670640011L + i * 30_000L)
+        }
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.showPutts(putts, 1796670640011L)
+        save(a, "putt")
+    }
+
+    private fun save(a: MainActivity, name: String) {
         val root = a.window.decorView as ViewGroup
         val content = (a.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as ViewGroup
         val inner = (content.getChildAt(1) as ViewGroup).getChildAt(0) // the scrolling column
@@ -46,6 +62,6 @@ class ScreenshotTest {
         c.drawBitmap(grainyGrainOnly(bmp.width, bmp.height), 0f, 0f, null)
         inner.draw(c)
         File("build/screens").mkdirs()
-        File("build/screens/main.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File("build/screens/$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

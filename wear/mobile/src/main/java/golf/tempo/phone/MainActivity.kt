@@ -38,6 +38,14 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private var updated = 0L
     private var sel = -1
     private var avg: DoubleArray? = null
+    /** 0 = swing tempo, 1 = putt. */
+    private var mode = 0
+    private var putts: List<Putt> = emptyList()
+    private val puttRaws = HashMap<Long, String>()
+    private var puttUpdated = 0L
+    private var puttSel = -1
+    private lateinit var title: TextView
+    private lateinit var tabs: LinearLayout
 
     private val d get() = resources.displayMetrics.density
     private fun dp(v: Number) = (v.toFloat() * d).toInt()
@@ -53,12 +61,15 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             gravity = Gravity.CENTER_VERTICAL
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(text("Tempo", 32f, Color.WHITE, bold))
+                title = text("Tempo", 32f, Color.WHITE, bold)
+                addView(title)
                 status = text("Buscando datos del reloj…", 13f, Color.argb(210, 255, 255, 255))
                 addView(status)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(pill("Actualizar", filled = false) { load() })
         })
+        tabs = LinearLayout(this).apply { setPadding(0, dp(14), 0, 0) }
+        col.addView(tabs)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(body)
         bg = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.rgb(0, 77, 122)) }
@@ -82,13 +93,17 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     /** Reads every data item the watch has put: /swings and /raw/<ts>. */
     private fun load() {
         Wearable.getDataClient(this).dataItems.addOnSuccessListener { buf ->
-            raws.clear()
+            raws.clear(); puttRaws.clear()
             for (item in buf) {
                 val path = item.uri.path ?: continue
                 val map = DataMapItem.fromDataItem(item).dataMap
                 if (path == "/swings") {
                     swings = parseSwings(map.getString("swings") ?: "")
                     min = map.getDouble("min", 2.5); max = map.getDouble("max", 3.5); updated = map.getLong("updated")
+                } else if (path == "/putts") {
+                    putts = parsePutts(map.getString("putts") ?: ""); puttUpdated = map.getLong("updated")
+                } else if (path.startsWith("/putt_raw/")) {
+                    puttRaws[map.getLong("ts")] = map.getString("csv") ?: ""
                 } else if (path.startsWith("/raw/")) {
                     val ts = map.getLong("ts")
                     parseRaw(ts, map.getString("rejected"), map.getString("csv") ?: "")?.let { raws[ts] = it }
@@ -96,6 +111,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             }
             buf.release()
             if (sel !in swings.indices) sel = swings.lastIndex
+            if (puttSel !in putts.indices) puttSel = putts.lastIndex
             avg = averageTrace(swings, raws)
             render()
         }.addOnFailureListener { status.text = "No se pudo leer el reloj. ¿Está emparejado con Galaxy Wearable?" }
@@ -107,7 +123,124 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         sel = swings.lastIndex; avg = averageTrace(swings, raws); render()
     }
 
+    /** Shows a given set of putts (tests and previews), on the Putt tab. */
+    fun showPutts(list: List<Putt>, at: Long) {
+        putts = list; puttUpdated = at; puttSel = list.lastIndex; mode = 1; render()
+    }
+
     private fun render() {
+        title.text = if (mode == 0) "Tempo" else "Putt"
+        tabs.removeAllViews()
+        listOf("Swing", "Putt").forEachIndexed { k, label ->
+            tabs.addView(pill(label, filled = mode == k) { if (mode != k) { mode = k; render() } },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { if (k > 0) leftMargin = dp(8) })
+        }
+        if (mode == 1) renderPutts() else renderSwings()
+    }
+
+    private fun renderPutts() {
+        val fmt = SimpleDateFormat("d MMM · HH:mm", es)
+        status.text = if (puttUpdated == 0L) "Todavía no llegaron putts. Abrí Putt en el reloj."
+            else "${fmt.format(Date(puttUpdated))} · ${putts.size} putts"
+        body.removeAllViews()
+        if (putts.isEmpty()) {
+            body.addView(card().apply {
+                addView(text("Cómo se usa", 15f, P.INK, bold))
+                addView(text("Atá el reloj al grip del putter con un velcro, abrí Putt, tocá para empezar y quedate quieto en el " +
+                    "address hasta que el arco se ponga verde. Cada putt aparece acá.", 13f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            return
+        }
+        val face = putts.map { it.faceDeg }
+        val m = face.average()
+        val sd = if (face.size > 1) Math.sqrt(face.sumOf { (it - m) * (it - m) } / (face.size - 1)) else 0.0
+        val within = putts.count { Math.abs(it.faceDeg) <= 1.0 } * 100.0 / putts.size
+        body.addView(row(
+            card(dark = true).apply {
+                addView(text("Cara media", 13f, Color.argb(200, 255, 255, 255), medium))
+                addView(text(String.format(es, "%+.1f°", m), 40f, Color.WHITE, bold))
+                addView(chip(String.format(es, "%s · dispersión ± %.1f°", faceLabel(m), sd), Color.argb(50, 255, 255, 255), Color.WHITE))
+            } to 1.25f,
+            card().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(Dial(this@MainActivity).apply {
+                    lo = 0.0; hi = 100.0; value = within; progress = true; valueText = "${within.toInt()}%"
+                    color = if (within >= 60) P.DEEP else P.AMBER
+                }, LinearLayout.LayoutParams(-1, -2))
+                addView(text("cara a ±1°", 12f, P.MUTED, medium).apply { gravity = Gravity.CENTER })
+            } to 1f,
+        ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+
+        body.addView(section("Tu sesión"))
+        fun med(f: (Putt) -> Double) = putts.map(f).sorted()[putts.size / 2]
+        val tempo = med { it.tempo }; val speed = med { it.speed }; val back = med { it.backDeg }
+        body.addView(row(
+            dialCard("Tempo", String.format(es, "%.1f", tempo), ": 1", tempo, 1.0, 3.5, 1.8, 2.2, "Ref. 1,8–2,2", "Subida larga" to "Subida corta") to 1f,
+            dialCard("Velocidad", String.format(es, "%.2f", speed), "m/s", speed, 0.0, 3.0, null, null, "cabeza, estimada") to 1f,
+            dialCard("Backswing", String.format(es, "%.0f°", back), "grados", back, 0.0, 30.0, null, null, "largo del péndulo") to 1f,
+        ))
+
+        body.addView(section("Cara por putt"))
+        body.addView(card().apply {
+            addView(FaceChart(this@MainActivity).apply {
+                putts = this@MainActivity.putts; selected = puttSel
+                onSelect = { puttSel = it; render() }
+            }, LinearLayout.LayoutParams(-1, dp(210)))
+            addView(legend(P.DEEP to "±1°", P.AMBER to "hasta 2,5°", P.RED to "más"))
+            addView(text("Ángulo de la cara en el impacto respecto al address. Tocá una barra para ver ese putt.",
+                12f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+        })
+
+        if (puttSel in putts.indices) body.addView(puttDetail(puttSel, fmt))
+
+        body.addView(LinearLayout(this).apply {
+            setPadding(0, dp(18), 0, 0)
+            addView(pill("Exportar CSV", filled = true) { export() }, LinearLayout.LayoutParams(-1, -2))
+        })
+        body.addView(text("Velocidad estimada: giro del péndulo × 1,1 m (hombros a cabeza del putter).", 11f, Color.argb(220, 255, 255, 255)).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
+        })
+    }
+
+    private fun puttDetail(i: Int, fmt: SimpleDateFormat): View {
+        val pt = putts[i]
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(22), 0, dp(8))
+                addView(arrow("‹", i > 0) { puttSel = i - 1; render() })
+                addView(text("Putt ${i + 1}", 20f, Color.WHITE, bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(arrow("›", i < putts.lastIndex) { puttSel = i + 1; render() })
+            })
+            addView(card().apply {
+                addView(LinearLayout(this@MainActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(text(String.format(es, "%.1f°", Math.abs(pt.faceDeg)), 30f, bandColor(faceBand(pt.faceDeg)), bold), LinearLayout.LayoutParams(0, -2, 1f))
+                    if (pt.ts > 0) addView(text(fmt.format(Date(pt.ts)), 12f, P.MUTED, medium))
+                })
+                addView(chip("Cara " + faceLabel(pt.faceDeg).lowercase(es),
+                    if (faceBand(pt.faceDeg) == Band.GOOD) Color.argb(30, 36, 160, 94) else Color.argb(28, 222, 78, 64),
+                    if (faceBand(pt.faceDeg) == Band.GOOD) P.DEEP else P.RED))
+            })
+            addView(rowTop(
+                puttTile("Tempo", String.format(es, "%.1f", pt.tempo), ": 1", "${pt.backMs} / ${pt.downMs} ms") to 1f,
+                puttTile("Velocidad", String.format(es, "%.2f", pt.speed), "m/s", "estimada") to 1f,
+                puttTile("Backswing", String.format(es, "%.0f", pt.backDeg), "°", "del péndulo") to 1f,
+            ))
+        }
+    }
+
+    private fun puttTile(title: String, value: String, unit: String, sub: String) = card().apply {
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        addView(text(title, 12f, P.MUTED, medium))
+        addView(LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.BOTTOM
+            addView(text(value, 24f, P.INK, bold)); addView(text(" $unit", 11f, P.MUTED).apply { setPadding(0, 0, 0, dp(4)) })
+        })
+        addView(text(sub, 11f, P.MUTED, medium))
+    }
+
+    private fun renderSwings() {
         val fmt = SimpleDateFormat("d MMM · HH:mm", es)
         val rejected = raws.values.count { it.rejected != null }
         status.text = if (updated == 0L) "Todavía no llegaron swings. Abrí Tempo en el reloj."
@@ -256,11 +389,11 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         }
     }
     private fun dialCard(title: String, shown: String, unit: String, v: Double, lo: Double, hi: Double,
-                         refLo: Double?, refHi: Double?, ref: String): View {
+                         refLo: Double?, refHi: Double?, ref: String, labels: Pair<String, String> = "Lenta" to "Rápida"): View {
         val state = when {
             refLo == null || refHi == null -> null
-            v > refHi -> "Lenta" to P.AMBER
-            v < refLo -> "Rápida" to P.AMBER
+            v > refHi -> labels.first to P.AMBER
+            v < refLo -> labels.second to P.AMBER
             else -> "Bien" to P.GREEN
         }
         return card().apply {
@@ -302,10 +435,24 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 r.csv.lines().drop(1).filter { it.isNotBlank() }.joinToString("") { "${r.ts},${r.rejected ?: ""},$it\n" }
             })
         }
-        val uris = arrayListOf(a, b).map { FileProvider.getUriForFile(this, "golf.tempo.swing.export", it) }
+        val files = arrayListOf(a, b)
+        if (putts.isNotEmpty()) {
+            files.add(File(dir, "putts.csv").apply {
+                writeText("n,fecha,cara_deg,cara,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg\n" + putts.withIndex().joinToString("\n") { (i, p) ->
+                    "${i + 1},${if (p.ts > 0) fmt.format(Date(p.ts)) else ""},${String.format(Locale.US, "%.2f", p.faceDeg)},${faceLabel(p.faceDeg).lowercase(Locale.US)}," +
+                        "${String.format(Locale.US, "%.2f", p.tempo)},${p.backMs},${p.downMs},${String.format(Locale.US, "%.3f", p.speed)},${String.format(Locale.US, "%.1f", p.backDeg)}"
+                })
+            })
+            files.add(File(dir, "putts_crudos.csv").apply {
+                writeText("ts,t_s,ax,ay,az,gx,gy,gz\n" + puttRaws.toSortedMap().entries.joinToString("") { (ts, csv) ->
+                    csv.lines().drop(1).filter { it.isNotBlank() }.joinToString("") { "$ts,$it\n" }
+                })
+            })
+        }
+        val uris = files.map { FileProvider.getUriForFile(this, "golf.tempo.swing.export", it) }
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "text/csv"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Exportar swings"))
+        }, "Exportar datos"))
     }
 }
 

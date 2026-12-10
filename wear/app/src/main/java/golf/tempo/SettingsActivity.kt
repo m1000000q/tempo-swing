@@ -60,6 +60,18 @@ class SettingsActivity : Activity() {
         t.setOnClickListener { s.tournament = !s.tournament; paint() }
         col.addView(t)
         col.addView(label("En torneo solo hay distancias: el análisis del swing se apaga y no se leen los sensores de movimiento.", 11f))
+
+        val hand = TextView(this).apply {
+            textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+            background = GradientDrawable().apply { setColor(Color.rgb(40, 40, 40)); cornerRadius = 22 * d }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (14 * d).toInt() }
+            text = if (s.leftHanded) "Putt: zurdo" else "Putt: diestro"
+            setOnClickListener { s.leftHanded = !s.leftHanded; text = if (s.leftHanded) "Putt: zurdo" else "Putt: diestro" }
+        }
+        col.addView(hand)
+        col.addView(label("Cambia el signo de la cara (abierta / cerrada).", 11f))
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.BLACK); isVerticalScrollBarEnabled = false; addView(col) })
     }
 }

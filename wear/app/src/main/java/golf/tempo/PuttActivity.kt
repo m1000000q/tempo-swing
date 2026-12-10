@@ -1,0 +1,213 @@
+package golf.tempo
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.View
+import android.view.WindowManager
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Putting sensor: the watch strapped to the grip. Shows the face angle at impact (open / closed),
+ * the stroke tempo, the head speed and the backswing. Tap to start/stop, long-press to clear.
+ */
+class PuttActivity : Activity(), SensorEventListener {
+    private lateinit var settings: Settings
+    private lateinit var sm: SensorManager
+    private var gyro: Sensor? = null
+    private var accel: Sensor? = null
+    private lateinit var vib: Vibrator
+    private lateinit var screen: PuttScreen
+    private lateinit var detector: PuttDetector
+    private lateinit var putts: MutableList<Putt>
+    private var active = false
+    private var samples = 0
+    private var rateFrom = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = Settings(this)
+        putts = settings.putts()
+        sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        @Suppress("DEPRECATION")
+        vib = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        detector = PuttDetector(
+            settings.leftHanded,
+            onState = { s -> runOnUiThread { screen.state = s; if (s == PuttDetector.State.ARMED && active) buzz(longArrayOf(0, 25)); screen.invalidate() } },
+            onPutt = { p -> runOnUiThread { onPutt(p) } },
+        )
+        screen = PuttScreen(this).apply {
+            putts = this@PuttActivity.putts
+            message = when {
+                settings.tournament -> "Modo torneo:\nanálisis apagado"
+                gyro == null || accel == null -> "Este reloj no tiene\nlos sensores necesarios"
+                else -> null
+            }
+            setOnClickListener { toggle() }
+            setOnLongClickListener {
+                this@PuttActivity.putts.clear(); settings.savePutts(this@PuttActivity.putts, this@PuttActivity); last = null; invalidate(); buzz(longArrayOf(0, 80)); true
+            }
+        }
+        setContentView(screen)
+    }
+
+    private fun toggle() {
+        if (settings.tournament) return
+        val g = gyro ?: return; val a = accel ?: return
+        active = !active
+        if (active) {
+            detector.leftHanded = settings.leftHanded
+            detector.reset(); samples = 0; rateFrom = 0L
+            sm.registerListener(this, a, 5000) // 200 Hz
+            sm.registerListener(this, g, 5000)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            sm.unregisterListener(this)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        screen.active = active; screen.state = PuttDetector.State.WAIT_STILL; screen.invalidate()
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            detector.feedAccel(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()); return
+        }
+        detector.feedGyro(e.timestamp / 1e9, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble())
+        samples++
+        val now = e.timestamp / 1_000_000
+        if (rateFrom == 0L) rateFrom = now
+        if (now - rateFrom >= 2000) { screen.hz = (samples * 1000 / (now - rateFrom)).toInt(); samples = 0; rateFrom = now; screen.postInvalidate() }
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    private fun onPutt(found: Putt) {
+        val p = found.copy(ts = System.currentTimeMillis())
+        putts.add(p); settings.savePutts(putts, this)
+        saveRaw(p.ts, detector.rawCsv())
+        screen.last = p; screen.invalidate()
+        // one soft buzz when the face is within 1°, two when it is off
+        buzz(if (abs(p.faceDeg) <= 1.0) longArrayOf(0, 50) else longArrayOf(0, 50, 90, 50))
+    }
+
+    /** Keeps the raw data of the last 30 putts on the watch, and sends each one to the phone. */
+    private fun saveRaw(ts: Long, csv: String) {
+        try {
+            val dir = File(filesDir, "putt_raw").apply { mkdirs() }
+            File(dir, "$ts.csv").writeText(csv)
+            dir.listFiles()?.sortedBy { it.name }?.dropLast(30)?.forEach { f ->
+                f.delete(); f.nameWithoutExtension.toLongOrNull()?.let { PhoneSync.deletePuttRaw(this, it) }
+            }
+            PhoneSync.pushPuttRaw(this, ts, csv)
+        } catch (_: Exception) {}
+    }
+
+    private fun buzz(p: LongArray) { try { vib.vibrate(VibrationEffect.createWaveform(p, -1)) } catch (_: Exception) {} }
+
+    override fun onPause() { super.onPause(); if (active) toggle() }
+}
+
+/** Round screen: status arc, face angle, face line against the target line, tempo and speed. */
+class PuttScreen(ctx: Context) : View(ctx) {
+    companion object {
+        val GREEN = Color.rgb(48, 209, 88); val AMBER = Color.rgb(255, 210, 63); val RED = Color.rgb(255, 90, 80)
+        val BLUE = Color.rgb(64, 156, 255); val GREY = Color.rgb(160, 175, 165); val DIM = Color.rgb(70, 70, 70)
+
+        fun faceColor(deg: Double) = abs(deg).let { if (it <= 1.0) GREEN else if (it <= 2.5) AMBER else RED }
+        fun faceLabel(deg: Double) = if (abs(deg) < 0.25) "Cuadrada" else if (deg > 0) "Cerrada" else "Abierta"
+    }
+
+    var state = PuttDetector.State.WAIT_STILL
+    var active = false
+    var hz = 0
+    var last: Putt? = null
+    var putts: List<Putt> = emptyList()
+    var message: String? = null
+    private val es = Locale("es", "ES")
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+
+    init { setBackgroundColor(Color.BLACK) }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val cx = w / 2; val u = w / 100f
+
+        // status arc at the top
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 2.4f * u
+        p.color = when {
+            !active -> DIM
+            state == PuttDetector.State.ARMED -> GREEN
+            state == PuttDetector.State.WAIT_STILL -> AMBER
+            else -> BLUE
+        }
+        c.drawArc(RectF(5 * u, 5 * u, w - 5 * u, height - 5 * u), 250f, 40f, false, p)
+        p.style = Paint.Style.FILL
+
+        message?.let { m -> m.lines().forEachIndexed { i, l -> text(c, l, cx, 46 * u + i * 9 * u, 7 * u, AMBER, true) }; return }
+
+        val status = when {
+            !active -> "Tocá para empezar"
+            state == PuttDetector.State.ARMED -> "Listo"
+            state == PuttDetector.State.WAIT_STILL -> "Quieto en el address…"
+            else -> "Midiendo…"
+        }
+        text(c, status, cx, 16 * u, 5.5f * u, if (active && state == PuttDetector.State.ARMED) GREEN else GREY)
+
+        val l = last
+        if (l == null) {
+            text(c, "Atá el reloj al grip", cx, 44 * u, 7 * u, Color.WHITE, true)
+            text(c, "y hacé un putt", cx, 54 * u, 7 * u, Color.WHITE, true)
+            text(c, "Mantené apretado: borrar", cx, 72 * u, 4.5f * u, GREY)
+        } else {
+            text(c, "Cara", cx, 25 * u, 5f * u, GREY)
+            text(c, String.format(es, "%.1f°", abs(l.faceDeg)), cx, 42 * u, 17 * u, Color.WHITE, true)
+            text(c, faceLabel(l.faceDeg), cx, 51 * u, 7 * u, faceColor(l.faceDeg), true)
+
+            // target line and the face (angle ×5 so it can be seen)
+            val y0 = 57 * u
+            p.strokeWidth = 0.8f * u; p.color = DIM
+            c.drawLine(12 * u, y0, 88 * u, y0, p)
+            val ang = Math.toRadians((l.faceDeg * 5).coerceIn(-12.0, 12.0))
+            val len = 30 * u
+            p.strokeWidth = 1.3f * u; p.color = faceColor(l.faceDeg)
+            c.drawLine(cx - len * cos(ang).toFloat(), y0 + len * sin(ang).toFloat(), cx + len * cos(ang).toFloat(), y0 - len * sin(ang).toFloat(), p)
+
+            text(c, "Tempo", 32 * u, 66 * u, 4.5f * u, GREY)
+            text(c, String.format(es, "%.1f:1", l.tempo), 32 * u, 75 * u, 9 * u, Color.WHITE, true)
+            text(c, "Vel. m/s", 68 * u, 66 * u, 4.5f * u, GREY)
+            text(c, String.format(es, "%.2f", l.speed), 68 * u, 75 * u, 9 * u, Color.WHITE, true)
+        }
+        // session line
+        if (putts.isNotEmpty()) {
+            val f = putts.map { it.faceDeg }
+            val m = f.average()
+            val sd = if (f.size > 1) sqrt(f.sumOf { (it - m) * (it - m) } / (f.size - 1)) else 0.0
+            text(c, String.format(es, "%d putts · cara %+.1f° ± %.1f", putts.size, m, sd), cx, 84 * u, 4.3f * u, GREY)
+        }
+        if (active && hz > 0) text(c, "$hz Hz", cx, 91 * u, 3.8f * u, DIM)
+    }
+
+    private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, isBold: Boolean = false) {
+        p.textSize = size; p.color = color; p.textAlign = Paint.Align.CENTER
+        p.typeface = if (isBold) bold else Typeface.DEFAULT
+        c.drawText(s, x, y, p)
+    }
+}

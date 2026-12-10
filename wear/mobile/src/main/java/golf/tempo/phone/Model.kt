@@ -49,3 +49,16 @@ fun cause(sw: Swing, earlier: List<Swing>, min: Double, max: Double): String? {
         if (-db >= dd) "Subida apurada: ${d(sw.backMs - back0)} vs $ref" else "Bajada lenta: ${d(sw.downMs - down0)} vs $ref"
     }
 }
+
+/** A putt as the watch sends it: face,tempo,speed,back,backMs,downMs,ts. Face + closed / − open. */
+data class Putt(val faceDeg: Double, val tempo: Double, val speed: Double, val backDeg: Double, val backMs: Int, val downMs: Int, val ts: Long)
+
+fun parsePutts(s: String): List<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
+    val f = it.split(",")
+    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong()) } catch (_: Exception) { null }
+}
+
+fun faceLabel(deg: Double) = if (Math.abs(deg) < 0.25) "Cuadrada" else if (deg > 0) "Cerrada" else "Abierta"
+
+/** Within 1° is good, up to 2.5° is near, beyond is out. */
+fun faceBand(deg: Double) = Math.abs(deg).let { if (it <= 1.0) Band.GOOD else if (it <= 2.5) Band.NEAR else Band.OUT }

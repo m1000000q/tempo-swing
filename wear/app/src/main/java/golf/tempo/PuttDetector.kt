@@ -1,0 +1,267 @@
+package golf.tempo
+
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * A putt as measured with the watch strapped to the grip.
+ * faceDeg: face rotation at impact relative to address, + closed / − open (already flipped for lefties).
+ * speed: estimated head speed in m/s (pendulum angular speed × [PuttDetector.LEVER]).
+ */
+data class Putt(
+    val faceDeg: Double, val tempo: Double, val speed: Double, val backDeg: Double,
+    val backMs: Int, val downMs: Int, val ts: Long = 0,
+)
+
+/** Same text format on watch and phone: face,tempo,speed,back,backMs,downMs,ts;... */
+fun encodePutts(list: List<Putt>) = list.joinToString(";") {
+    String.format(Locale.US, "%.2f,%.2f,%.3f,%.1f,%d,%d,%d", it.faceDeg, it.tempo, it.speed, it.backDeg, it.backMs, it.downMs, it.ts)
+}
+
+fun parsePutts(s: String): MutableList<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
+    val f = it.split(",")
+    try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong()) } catch (_: Exception) { null }
+}.toMutableList()
+
+/**
+ * Putting stroke from accelerometer + gyroscope (Android axes, m/s² and rad/s, time in seconds).
+ *
+ *  - Still at address: gravity gives "up" and the gyro bias is averaged out.
+ *  - Moving: the gyro is integrated (quaternions) from that address orientation.
+ *  - Pendulum angle = rotation about the horizontal axis of the backswing.
+ *  - Face = rotation about the vertical at impact; impact = the pendulum is back at its address angle.
+ */
+class PuttDetector(
+    var leftHanded: Boolean = false,
+    private val onState: (State) -> Unit = {},
+    private val onPutt: (Putt) -> Unit = {},
+) {
+    enum class State { WAIT_STILL, ARMED, BACKSWING, DOWNSWING }
+
+    companion object {
+        const val G = 9.81
+        const val STILL_GYRO = 0.07   // rad/s
+        const val STILL_ACC = 0.5     // m/s² away from g
+        const val STILL_TIME = 0.4    // s
+        const val QUIET = 0.10        // rad/s
+        const val TRIGGER = 0.20      // rad/s: the stroke has started
+        /** Shoulders (pivot) to putter head, m. */
+        const val LEVER = 1.1
+        const val RAW_SECONDS = 4.0
+    }
+
+    var state = State.WAIT_STILL; private set
+
+    private var stillStart = -1.0
+    private val accSum = DoubleArray(3); private val gyrSum = DoubleArray(3); private var stillN = 0
+    private val bias = DoubleArray(3)
+
+    private var q0 = doubleArrayOf(1.0, 0.0, 0.0, 0.0)
+    private var q = q0.clone()
+    private var lastT = -1.0
+    private var lastStillT = 0.0
+    private var lastAcc = doubleArrayOf(0.0, 0.0, G)
+
+    private val u = DoubleArray(3)
+    private var tStart = 0.0; private var tTop = 0.0; private var thetaMax = 0.0
+    private var thetaPrev = 0.0; private var facePrev = 0.0; private var sPrev = 0.0
+
+    /** (t, q) since stillness was lost, to find the real start of the stroke. */
+    private val hist = ArrayList<DoubleArray>()
+    /** Last still samples (t, bias-corrected gyro), for a very soft takeaway. */
+    private val pre = ArrayDeque<DoubleArray>()
+    /** Last [RAW_SECONDS] of raw data: t, ax, ay, az, gx, gy, gz. */
+    val raw = ArrayDeque<DoubleArray>()
+
+    fun reset() {
+        state = State.WAIT_STILL; stillStart = -1.0; lastT = -1.0
+        hist.clear(); pre.clear(); raw.clear()
+    }
+
+    fun feedAccel(ax: Double, ay: Double, az: Double) { lastAcc = doubleArrayOf(ax, ay, az) }
+
+    fun feedGyro(t: Double, gx: Double, gy: Double, gz: Double) {
+        var dt = if (lastT < 0) 0.0 else t - lastT
+        lastT = t
+        if (dt <= 0 || dt > 0.05) dt = 0.0
+
+        val a = lastAcc
+        raw.addLast(doubleArrayOf(t, a[0], a[1], a[2], gx, gy, gz))
+        while (raw.isNotEmpty() && t - raw.first()[0] > RAW_SECONDS) raw.removeFirst()
+
+        val rawW = sqrt(gx * gx + gy * gy + gz * gz)
+        val still = rawW < STILL_GYRO && abs(norm(a) - G) < STILL_ACC
+        val w = doubleArrayOf(gx - bias[0], gy - bias[1], gz - bias[2])
+        val wMag = norm(w)
+
+        when (state) {
+            State.WAIT_STILL, State.ARMED -> if (still) {
+                if (stillStart < 0) { stillStart = t; stillN = 0; accSum.fill(0.0); gyrSum.fill(0.0) }
+                for (i in 0..2) { accSum[i] += a[i] }
+                gyrSum[0] += gx; gyrSum[1] += gy; gyrSum[2] += gz
+                stillN++
+                if (t - stillStart >= STILL_TIME) {
+                    for (i in 0..2) bias[i] = gyrSum[i] / stillN
+                    q0 = fromGravity(DoubleArray(3) { accSum[it] / stillN })
+                    q = q0.clone()
+                    if (state != State.ARMED) setState(State.ARMED)
+                    if (t - stillStart > 1.0) stillStart = -1.0 // sliding window: follows small adjustments
+                }
+                lastStillT = t
+                hist.clear()
+                pre.addLast(doubleArrayOf(t, w[0], w[1], w[2]))
+                while (pre.isNotEmpty() && t - pre.first()[0] > 0.6) pre.removeFirst()
+            } else {
+                stillStart = -1.0
+                if (state == State.ARMED) {
+                    if (hist.isEmpty()) hist.add(doubleArrayOf(lastStillT, q[0], q[1], q[2], q[3]))
+                    q = integrate(q, w, dt); record(t)
+                    if (wMag > TRIGGER) {
+                        val ww = rotate(q, w)
+                        val h = hypot(ww[0], ww[1])
+                        if (h > TRIGGER * 0.6) {
+                            u[0] = ww[0] / h; u[1] = ww[1] / h; u[2] = 0.0
+                            thetaMax = 0.0; thetaPrev = swingAngle(); facePrev = faceAngle()
+                            tStart = lastStillT
+                            setState(State.BACKSWING)
+                        }
+                    }
+                }
+            }
+
+            State.BACKSWING -> {
+                q = integrate(q, w, dt); record(t)
+                val th = swingAngle()
+                if (th > thetaMax) { thetaMax = th; tTop = t }
+                if (thetaMax > rad(1.0) && th < thetaMax - rad(0.4)) { tStart = findStart(); setState(State.DOWNSWING) }
+                else if (t - tStart > 3.0) abort()
+                thetaPrev = th; facePrev = faceAngle(); sPrev = swingRate(w)
+            }
+
+            State.DOWNSWING -> {
+                q = integrate(q, w, dt)
+                val th = swingAngle(); val face = faceAngle(); val s = swingRate(w)
+                if (th <= 0) {
+                    val f = if (thetaPrev - th > 0) thetaPrev / (thetaPrev - th) else 1.0 // interpolate the zero crossing
+                    val tImp = (t - dt) + f * dt
+                    val faceImp = facePrev + f * (face - facePrev)
+                    val back = tTop - tStart; val down = tImp - tTop
+                    val p = Putt(
+                        faceDeg = Math.toDegrees(faceImp) * if (leftHanded) -1 else 1,
+                        tempo = back / down,
+                        speed = abs(sPrev + f * (s - sPrev)) * LEVER,
+                        backDeg = Math.toDegrees(thetaMax),
+                        backMs = (back * 1000).toInt(), downMs = (down * 1000).toInt(),
+                    )
+                    stillStart = -1.0
+                    setState(State.WAIT_STILL)
+                    if (plausible(p)) onPutt(p)
+                } else if (t - tTop > 2.0) abort()
+                else { thetaPrev = th; facePrev = face; sPrev = s }
+            }
+        }
+    }
+
+    /** Raw data of the last stroke as CSV (seconds, m/s², rad/s), for tuning on the phone. */
+    fun rawCsv(): String = "t_s,ax,ay,az,gx,gy,gz\n" + raw.joinToString("\n") { r ->
+        String.format(Locale.US, "%.4f,%.3f,%.3f,%.3f,%.4f,%.4f,%.4f", r[0], r[1], r[2], r[3], r[4], r[5], r[6])
+    }
+
+    private fun plausible(p: Putt) = p.backMs in 150..2500 && p.downMs in 80..1500 &&
+        p.backDeg > 1.5 && p.backDeg < 70 && abs(p.faceDeg) < 25 && p.tempo > 0.5 && p.tempo < 6
+
+    private fun abort() { stillStart = -1.0; setState(State.WAIT_STILL) }
+    private fun setState(s: State) { state = s; onState(s) }
+    private fun record(t: Double) { hist.add(doubleArrayOf(t, q[0], q[1], q[2], q[3])) }
+
+    /** Last moment before the top with the pendulum still at ~0. */
+    private fun findStart(): Double {
+        if (hist.isNotEmpty()) {
+            val t0 = hist[0][0]
+            val tPre = refineStart(t0)
+            if (tPre < t0) return tPre // it was already moving while it looked still
+        }
+        val thr = max(rad(0.05), 0.003 * thetaMax)
+        val cq0 = conj(q0)
+        var tPrev = -1.0; var thPrev = 0.0
+        for (i in hist.indices.reversed()) {
+            val h = hist[i]
+            if (h[0] > tTop) continue
+            val th = twist(mul(doubleArrayOf(h[1], h[2], h[3], h[4]), cq0), u)
+            if (th < thr) {
+                if (tPrev < 0) return h[0]
+                return h[0] + (thr - th) / (thPrev - th) * (tPrev - h[0])
+            }
+            tPrev = h[0]; thPrev = th
+        }
+        return if (hist.isEmpty()) tTop else hist[0][0]
+    }
+
+    private fun refineStart(fallback: Double): Double {
+        val p = pre.toList()
+        var start = fallback
+        for (i in p.indices.reversed()) {
+            if (i < 2) break
+            var sAvg = 0.0
+            for (k in 0..2) { val ww = rotate(q0, doubleArrayOf(p[i - k][1], p[i - k][2], p[i - k][3])); sAvg += (ww[0] * u[0] + ww[1] * u[1]) / 3 }
+            if (sAvg < 0.015) break
+            start = p[i][0]
+        }
+        return start
+    }
+
+    // --- geometry ---
+    private fun rel() = mul(q, conj(q0))
+    private fun faceAngle() = twist(rel(), doubleArrayOf(0.0, 0.0, 1.0))
+    private fun swingAngle() = twist(rel(), u)
+    private fun swingRate(w: DoubleArray): Double { val ww = rotate(q, w); return ww[0] * u[0] + ww[1] * u[1] }
+    private fun rad(deg: Double) = Math.toRadians(deg)
+}
+
+internal fun twist(r: DoubleArray, n: DoubleArray): Double {
+    var ang = 2 * atan2(r[1] * n[0] + r[2] * n[1] + r[3] * n[2], r[0])
+    if (ang > PI) ang -= 2 * PI
+    if (ang < -PI) ang += 2 * PI
+    return ang
+}
+
+/** Quaternion (sensor → world) that takes the measured gravity to +Z. */
+internal fun fromGravity(a: DoubleArray): DoubleArray {
+    val n = norm(a); val vx = a[0] / n; val vy = a[1] / n; val vz = a[2] / n
+    if (vz < -0.9999) return doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+    return qnorm(doubleArrayOf(1 + vz, vy, -vx, 0.0))
+}
+
+internal fun integrate(q: DoubleArray, w: DoubleArray, dt: Double): DoubleArray {
+    val m = norm(w)
+    if (m < 1e-12 || dt == 0.0) return q
+    val h = m * dt / 2; val s = sin(h) / m
+    return qnorm(mul(q, doubleArrayOf(cos(h), w[0] * s, w[1] * s, w[2] * s)))
+}
+
+internal fun mul(a: DoubleArray, b: DoubleArray) = doubleArrayOf(
+    a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+    a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+    a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+    a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0])
+
+internal fun conj(a: DoubleArray) = doubleArrayOf(a[0], -a[1], -a[2], -a[3])
+
+internal fun rotate(q: DoubleArray, v: DoubleArray): DoubleArray {
+    val r = mul(mul(q, doubleArrayOf(0.0, v[0], v[1], v[2])), conj(q))
+    return doubleArrayOf(r[1], r[2], r[3])
+}
+
+internal fun qnorm(a: DoubleArray): DoubleArray {
+    val n = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3])
+    return doubleArrayOf(a[0] / n, a[1] / n, a[2] / n, a[3] / n)
+}
+
+internal fun norm(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])

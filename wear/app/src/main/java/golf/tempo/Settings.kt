@@ -25,6 +25,19 @@ class Settings(ctx: Context) {
 
     val detector get() = DetectorConfig(stillDps, minPeakDps)
 
+    /** Putt: the face sign is flipped for left-handed players. */
+    var leftHanded: Boolean
+        get() = p.getBoolean("leftHanded", false)
+        set(v) { p.edit().putBoolean("leftHanded", v).apply() }
+
+    fun putts(): MutableList<Putt> = parsePutts(p.getString("putts", "") ?: "")
+
+    fun savePutts(list: List<Putt>, ctx: Context? = null) {
+        val text = encodePutts(list.takeLast(300))
+        p.edit().putString("putts", text).apply()
+        ctx?.let { PhoneSync.pushPutts(it, text) }
+    }
+
     /** Greens the player assigned to hole numbers: "ref:lat,lon;..." */
     fun assignedGreens(): Map<Int, List<LatLon>> =
         (p.getString("greens", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {

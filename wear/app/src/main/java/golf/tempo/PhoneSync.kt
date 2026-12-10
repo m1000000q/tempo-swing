@@ -27,8 +27,24 @@ object PhoneSync {
         }
     }
 
-    fun deleteRaw(ctx: Context, ts: Long) {
-        try { Wearable.getDataClient(ctx).deleteDataItems(Uri.Builder().scheme("wear").path("/raw/$ts").build()) } catch (_: Exception) {}
+    fun deleteRaw(ctx: Context, ts: Long) = delete(ctx, "/raw/$ts")
+
+    fun pushPutts(ctx: Context, encoded: String) = put(ctx) {
+        PutDataMapRequest.create("/putts").apply {
+            dataMap.putString("putts", encoded)
+            dataMap.putLong("updated", System.currentTimeMillis())
+        }
+    }
+
+    /** Accelerometer + gyro around one putt (t_s,ax,ay,az,gx,gy,gz). */
+    fun pushPuttRaw(ctx: Context, ts: Long, csv: String) = put(ctx) {
+        PutDataMapRequest.create("/putt_raw/$ts").apply { dataMap.putString("csv", csv); dataMap.putLong("ts", ts) }
+    }
+
+    fun deletePuttRaw(ctx: Context, ts: Long) = delete(ctx, "/putt_raw/$ts")
+
+    private fun delete(ctx: Context, path: String) {
+        try { Wearable.getDataClient(ctx).deleteDataItems(Uri.Builder().scheme("wear").path(path).build()) } catch (_: Exception) {}
     }
 
     private fun put(ctx: Context, build: () -> PutDataMapRequest) {

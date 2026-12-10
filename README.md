@@ -1,6 +1,6 @@
 # Golf para Galaxy Watch
 
-App de Wear OS (Galaxy Watch4 o más nuevo) con dos pantallas:
+App de Wear OS (Galaxy Watch4 o más nuevo) con tres pantallas:
 
 - **Distancias**: GPS del reloj + datos de OpenStreetMap. Muestra distancia al frente, centro y
   fondo del green del hoyo actual, bunkers y agua por delante (llegar / pasar), y mide la
@@ -8,16 +8,21 @@ App de Wear OS (Galaxy Watch4 o más nuevo) con dos pantallas:
   Mantener apretada la pantalla vuelve a descargar el campo.
 - **Tempo**: giroscopio a 200 Hz. Detecta address, tope e impacto y da el ratio subida:bajada
   (referencia 3:1) con un consejo corto.
+- **Putt**: con el reloj atado al grip del putter, acelerómetro + giroscopio a 200 Hz. En el address
+  toma la vertical; integra el giro y en el impacto (el péndulo vuelve al ángulo del address) da el
+  ángulo de la cara (abierta / cerrada), el tempo del putt, la velocidad estimada de la cabeza y el
+  largo del backswing. Diestro / zurdo en Ajustes.
 
 - **App del celular** (`wear/mobile`): lee lo que sincroniza el reloj (swings y datos crudos del
   giroscopio) por la capa de datos de Wear OS. Muestra resumen, gráfico de proporción sobre tu rango,
   la lista de swings con la curva de cada uno, y exporta a CSV. Tiene el mismo id y la misma firma que
-  la app del reloj, que es lo que exige Wear OS para que se hablen.
+  la app del reloj, que es lo que exige Wear OS para que se hablen. Arriba se elige Swing o Putt.
 
 ## Estructura
 
 - `wear/` – app Android/Wear OS en Kotlin, sin dependencias externas.
   - `SwingDetector.kt` – detección del swing (testeado con swings simulados).
+  - `PuttDetector.kt` – detección del putt con cuaterniones (testeado con putts simulados).
   - `Course.kt` – lectura de OpenStreetMap y cálculo de distancias (testeado con un hoyo de prueba).
 - `web/` – primer prototipo de tempo para celular (publicado en Vercel).
 

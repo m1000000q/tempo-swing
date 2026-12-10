@@ -261,3 +261,66 @@ class TraceView(ctx: Context) : View(ctx) {
         p.letterSpacing = 0f
     }
 }
+
+/**
+ * Face angle of each putt as a bar from the square line: up closed, down open, with the ±1° band.
+ * Tap one to open it.
+ */
+class FaceChart(ctx: Context) : View(ctx) {
+    var putts: List<Putt> = emptyList(); set(v) { field = v; invalidate() }
+    var selected = -1; set(v) { field = v; invalidate() }
+    var onSelect: (Int) -> Unit = {}
+    private val shown = 30
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = ctx.resources.displayMetrics.density
+    private val lim = 4.0
+    private val left get() = 34 * d
+    private val right get() = 6 * d
+    private val first get() = (putts.size - shown).coerceAtLeast(0)
+    private fun slot() = (width - left - right) / maxOf(1, putts.size - first)
+
+    override fun onDraw(c: Canvas) {
+        val top = 26 * d; val bottom = 22 * d
+        val h = height - top - bottom
+        fun y(v: Double) = top + ((lim - v.coerceIn(-lim, lim)) / (2 * lim) * h).toFloat()
+        p.style = Paint.Style.FILL; p.color = Color.argb(110, 205, 238, 214)
+        c.drawRoundRect(RectF(left, y(1.0), width - right, y(-1.0)), 8 * d, 8 * d, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * d; p.color = Color.argb(160, 18, 33, 24)
+        c.drawLine(left, y(0.0), width - right, y(0.0), p)
+        p.style = Paint.Style.FILL; p.textSize = 10.5f * d; p.typeface = MEDIUM; p.textAlign = Paint.Align.RIGHT; p.color = P.MUTED
+        for (v in listOf(-3.0, -1.0, 1.0, 3.0)) c.drawText(String.format(es, "%+.0f°", v), left - 6 * d, y(v) + 4 * d, p)
+        p.textAlign = Paint.Align.LEFT; p.textSize = 10 * d
+        c.drawText("cerrada", left + 4 * d, top - 8 * d, p)
+        c.drawText("abierta", left + 4 * d, height - 8 * d, p)
+        if (putts.isEmpty()) return
+        val n = putts.size - first; val s = slot()
+        val bw = (s * 0.6f).coerceIn(4 * d, 16 * d)
+        for (k in 0 until n) {
+            val i = first + k; val pt = putts[i]
+            val x = left + s * (k + 0.5f)
+            val a = y(pt.faceDeg); val z = y(0.0)
+            val rect = RectF(x - bw / 2, minOf(a, z) - 1.5f * d, x + bw / 2, maxOf(a, z) + 1.5f * d)
+            p.color = when (faceBand(pt.faceDeg)) { Band.GOOD -> P.DEEP; Band.NEAR -> P.AMBER; Band.OUT -> P.RED }
+            if (selected >= 0 && i != selected) p.alpha = 140
+            c.drawRoundRect(rect, bw / 2, bw / 2, p); p.alpha = 255
+            if (i == selected) {
+                val label = String.format(es, "%+.1f°", pt.faceDeg)
+                p.textSize = 11 * d; p.typeface = BOLD; p.textAlign = Paint.Align.CENTER
+                val tw = p.measureText(label) + 12 * d
+                val up = pt.faceDeg >= 0
+                val by = if (up) rect.top - 6 * d else rect.bottom + 26 * d
+                val bx = x.coerceIn(left + tw / 2, width - tw / 2 - 2 * d)
+                p.color = P.INK; c.drawRoundRect(RectF(bx - tw / 2, by - 20 * d, bx + tw / 2, by), 10 * d, 10 * d, p)
+                p.color = Color.WHITE; c.drawText(label, bx, by - 6 * d, p)
+            }
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_UP && putts.isNotEmpty()) {
+            val k = ((e.x - left) / slot()).toInt().coerceIn(0, putts.size - first - 1)
+            onSelect(first + k)
+        }
+        return true
+    }
+}
