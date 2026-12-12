@@ -27,5 +27,6 @@
         <activity android:name=".HistoryActivity" android:exported="false" />
         <activity android:name=".PuttActivity" android:exported="false" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".ShotsActivity" android:exported="false" />
     </application>
 </manifest>

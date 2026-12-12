@@ -2,7 +2,12 @@ package golf.tempo
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.location.GnssStatus
@@ -24,7 +29,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlin.concurrent.thread
 
-class GpsActivity : Activity(), LocationListener {
+class GpsActivity : Activity(), LocationListener, SensorEventListener {
     private val green = Color.rgb(47, 191, 107)
     private val flag = Color.rgb(255, 210, 63)
     private val grey = Color.rgb(160, 175, 165)
@@ -42,11 +47,15 @@ class GpsActivity : Activity(), LocationListener {
     private var holeRef = 1
     private var here: LatLon? = null
     private var accuracy = 0f
-    private var shotFrom: LatLon? = null
+    private lateinit var settings: Settings
+    private lateinit var tracker: ShotTracker
+    private lateinit var sm: SensorManager
+    private lateinit var detector: SwingDetector
     private var loading = false
     private var asked = false
     private var startedAt = 0L
     private var fixAt = 0L
+    private var fixAtWall = 0L
     private var source = ""
     private var satsUsed = 0
     private var satsSeen = 0
@@ -66,6 +75,11 @@ class GpsActivity : Activity(), LocationListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        settings = Settings(this)
+        tracker = ShotTracker(settings.shots())
+        sm = getSystemService(SENSOR_SERVICE) as SensorManager
+        // Each full swing marks a shot where the player stands (putts are far too slow to count).
+        detector = SwingDetector(settings.detector, onSwing = { runOnUiThread { markShot(auto = true) } })
         fun tv(size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
             textSize = size; setTextColor(color); gravity = Gravity.CENTER
             if (bold) typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -74,7 +88,7 @@ class GpsActivity : Activity(), LocationListener {
         centreTv = tv(52f, green, true).apply { text = "–" }
         fbTv = tv(15f, Color.WHITE, true)
         hazTv = tv(13f, flag)
-        shotTv = tv(13f, Color.WHITE).apply { text = "Tocá abajo: medir golpe" }
+        shotTv = tv(13f, Color.WHITE).apply { setPadding(0, 6, 0, 6) }
         statusTv = tv(11f, grey)
         assignTv = tv(13f, flag, true).apply { setPadding(0, 6, 0, 6); setOnClickListener { assignGreen() } }
 
@@ -85,7 +99,8 @@ class GpsActivity : Activity(), LocationListener {
             gravity = Gravity.CENTER
             addView(prev); addView(holeTv); addView(next)
         }
-        shotTv.setOnClickListener { markShot() }
+        shotTv.setOnClickListener { markShot(auto = false) }
+        shotTv.setOnLongClickListener { startActivity(Intent(this, ShotsActivity::class.java)); true }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -134,6 +149,12 @@ class GpsActivity : Activity(), LocationListener {
             try { if (lm.allProviders.contains(prov)) lm.requestLocationUpdates(prov, 1000L, 0f, this) } catch (_: Exception) {}
         }
         try { lm.registerGnssStatusCallback(gnssCb, ui) } catch (_: Exception) {}
+        // The list screen may have changed clubs or deleted shots.
+        tracker.shots.clear(); tracker.shots.addAll(settings.shots())
+        detector.config = settings.detector; detector.reset()
+        sm.unregisterListener(this)
+        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, 5000) }
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 5000) }
         ui.removeCallbacks(tick); ui.post(tick)
     }
 
@@ -142,14 +163,26 @@ class GpsActivity : Activity(), LocationListener {
         lm.removeUpdates(this)
         try { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(fusedCb) } catch (_: Exception) {}
         try { lm.unregisterGnssStatusCallback(gnssCb) } catch (_: Exception) {}
+        sm.unregisterListener(this)
         ui.removeCallbacks(tick)
     }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        val t = e.timestamp / 1e6
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            detector.feedAccel(t, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()); return
+        }
+        val k = 57.29578
+        detector.feed(t, e.values[0] * k, e.values[1] * k, e.values[2] * k)
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
     override fun onLocationChanged(l: Location) {
         // Keep a precise fix rather than overwrite it with a rough Wi-Fi/cell one arriving just after.
         val now = SystemClock.elapsedRealtime()
         if (here != null && now - fixAt < 5000 && l.accuracy > accuracy * 2 && l.accuracy > 20) return
-        fixAt = now; locationOff = false
+        fixAt = now; fixAtWall = System.currentTimeMillis(); locationOff = false
         source = when (l.provider) { LocationManager.GPS_PROVIDER -> "GPS reloj"; LocationManager.NETWORK_PROVIDER -> "Wi‑Fi/red"; else -> "combinada" }
         val p = LatLon(l.latitude, l.longitude)
         val first = here == null
@@ -159,7 +192,18 @@ class GpsActivity : Activity(), LocationListener {
             if (cached != null) { course = cached; pickHole(p) } else load(p)
         } else if (first) pickHole(p)
         autoAdvance(p)
+        val g = currentHole(p)?.green
+        val onGreen = if (g != null) insidePoly(p, g.poly) else course?.greens?.any { insidePoly(p, it.poly) } == true
+        val before = tracker.lastClosed()
+        tracker.fix(System.currentTimeMillis(), p, l.accuracy, onGreen)
+        if (tracker.lastClosed() !== before) { settings.saveShots(tracker.shots); buzz(60) }
         render()
+    }
+
+    private fun currentHole(p: LatLon) = course?.holes?.filter { it.ref == holeRef }?.minByOrNull { dist(p, it.pin) }
+
+    private fun buzz(ms: Long) {
+        try { @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator).vibrate(android.os.VibrationEffect.createOneShot(ms, 200)) } catch (_: Exception) {}
     }
 
     private fun pickHole(p: LatLon) { course?.nearestHole(p)?.let { holeRef = it.ref } }
@@ -190,7 +234,17 @@ class GpsActivity : Activity(), LocationListener {
         render()
     }
 
-    private fun markShot() { shotFrom = if (shotFrom == null) here else null; render() }
+    /** A shot from here: closes the previous one (its distance) and starts a new one. */
+    private fun markShot(auto: Boolean) {
+        val p = here ?: return
+        if (!auto && System.currentTimeMillis() - fixAtWall > 15_000) return
+        val par = currentHole(p)?.par
+        val before = tracker.shots.size
+        tracker.swing(System.currentTimeMillis(), holeRef, par, auto)
+        settings.saveShots(tracker.shots)
+        if (tracker.shots.size > before) buzz(if (auto) 40 else 80)
+        render()
+    }
 
     private fun render() {
         val p = here
@@ -230,8 +284,15 @@ class GpsActivity : Activity(), LocationListener {
             fbTv.text = if (y.front != null && y.back != null) "F ${y.front}   ·   B ${y.back}" else "al centro (m)"
             hazTv.text = y.hazards.joinToString("\n") { "${it.label} ${it.front} / ${it.back}" }
         }
-        val s = shotFrom
-        shotTv.text = if (s == null || p == null) "Tocá acá: medir golpe" else "Golpe: ${dist(s, p).toInt()} m (tocá para cerrar)"
+        val o = tracker.open
+        val last = tracker.lastClosed()?.takeIf { it.hole == holeRef || o == null }
+        val lastTxt = last?.let { "${it.club.ifEmpty { "Golpe ${it.n}" }} ${it.metres} m" }
+        shotTv.text = when {
+            o != null && o.hole == holeRef -> "Golpe ${o.n}${if (o.club.isNotEmpty()) " · ${o.club}" else ""}: ${tracker.live() ?: 0} m…" +
+                (lastTxt?.let { "\nÚltimo: $it" } ?: "")
+            lastTxt != null -> "Último: $lastTxt"
+            else -> "Tocá: marcar golpe\nmantené: golpes"
+        }
     }
 
     // --- course data: downloaded courses first, else fetch around the player ---

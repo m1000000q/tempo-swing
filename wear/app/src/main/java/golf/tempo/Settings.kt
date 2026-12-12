@@ -60,6 +60,10 @@ class Settings(ctx: Context) {
         p.edit().putString("greens", (keep + "$ref:${c.lat},${c.lon}").joinToString(";")).apply()
     }
 
+    /** Shots of the round being played (Distancias). */
+    fun shots(): MutableList<Shot> = parseShots(p.getString("shots", "") ?: "")
+    fun saveShots(list: List<Shot>) { p.edit().putString("shots", encodeShots(list)).apply() }
+
     fun swings(): MutableList<Swing> =
         (p.getString("swings", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {
             val f = it.split(",")

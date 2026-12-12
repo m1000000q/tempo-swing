@@ -4,7 +4,12 @@ App de Wear OS (Galaxy Watch4 o más nuevo) con tres pantallas:
 
 - **Distancias**: GPS del reloj + datos de OpenStreetMap. Muestra distancia al frente, centro y
   fondo del green del hoyo actual, bunkers y agua por delante (llegar / pasar), y mide la
-  distancia de un golpe. Cambia de hoyo solo al llegar al tee siguiente, o con ‹ ›.
+  distancia de cada golpe. Cambia de hoyo solo al llegar al tee siguiente, o con ‹ ›.
+  Golpes: cada swing completo (giroscopio) marca un golpe donde estás parada y cierra el
+  anterior, así queda medido de bola a bola; el último del hoyo se cierra al quedarte quieta en
+  el green. Un swing de práctica en el mismo lugar no cuenta doble. Tocar la línea de golpe lo
+  marca a mano (chips, o si no lo detectó); mantenerla abre la lista, donde se elige el palo de
+  cada golpe, se borran los falsos y se ve el promedio por palo.
   Mantener apretada la pantalla vuelve a descargar el campo.
 - **Tempo**: giroscopio a 200 Hz. Detecta address, tope e impacto y da el ratio subida:bajada
   (referencia 3:1) con un consejo corto.
