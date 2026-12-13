@@ -196,7 +196,7 @@ class GpsActivity : Activity(), LocationListener, SensorEventListener {
         val onGreen = if (g != null) insidePoly(p, g.poly) else course?.greens?.any { insidePoly(p, it.poly) } == true
         val before = tracker.lastClosed()
         tracker.fix(System.currentTimeMillis(), p, l.accuracy, onGreen)
-        if (tracker.lastClosed() !== before) { settings.saveShots(tracker.shots); buzz(60) }
+        if (tracker.lastClosed() !== before) { settings.saveShots(tracker.shots, this); buzz(60) }
         render()
     }
 
@@ -241,7 +241,7 @@ class GpsActivity : Activity(), LocationListener, SensorEventListener {
         val par = currentHole(p)?.par
         val before = tracker.shots.size
         tracker.swing(System.currentTimeMillis(), holeRef, par, auto)
-        settings.saveShots(tracker.shots)
+        settings.saveShots(tracker.shots, this)
         if (tracker.shots.size > before) buzz(if (auto) 40 else 80)
         render()
     }

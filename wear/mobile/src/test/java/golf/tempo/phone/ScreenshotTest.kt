@@ -50,6 +50,32 @@ class ScreenshotTest {
         save(a, "putt")
     }
 
+    /** Two rounds of shots measured ball to ball, with clubs. */
+    @Test fun shotsScreen() {
+        val r = java.util.Random(5)
+        val lat0 = 40.45; val lon0 = -3.75
+        val typical = mapOf("Driver" to 195, "Madera 3" to 175, "Híbrido" to 160, "Hierro 6" to 140, "Hierro 7" to 130,
+            "Hierro 8" to 120, "Hierro 9" to 108, "PW" to 92, "SW" to 60)
+        val shots = ArrayList<Shot>()
+        for ((day, holes) in listOf(1796670640011L - 7 * 86_400_000L to 9, 1796670640011L to 6)) {
+            var t = day
+            for (h in 1..holes) {
+                val par = listOf(4, 3, 5, 4, 4, 3, 4, 5, 4)[h - 1]
+                val clubs = when (par) { 3 -> listOf("Hierro 7"); 5 -> listOf("Driver", "Madera 3", "PW"); else -> listOf("Driver", listOf("Hierro 7", "Hierro 8", "Hierro 9", "Híbrido").random(kotlin.random.Random(h + day.toInt()))) }
+                var lat = lat0 + h * 0.004
+                clubs.forEachIndexed { i, c ->
+                    val m = typical[c]!! + r.nextGaussian() * 12
+                    val to = lat + m / 111_320.0
+                    shots.add(Shot(h, i + 1, lat, lon0, to, lon0, if (h == 4 && i == 1 && day == 1796670640011L) "" else c, t, true))
+                    lat = to; t += 300_000
+                }
+            }
+        }
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.showShots(shots, 1796670640011L + 6 * 900_000L)
+        save(a, "golpes")
+    }
+
     /** Discarding a putt on the phone takes it out of the session and survives a restart. */
     @Test fun discardPutt() {
         val putts = (0 until 4).map { Putt(it.toDouble(), 2.0, 1.0, 10.0, 700, 350, 1796670640011L + it * 30_000L) }

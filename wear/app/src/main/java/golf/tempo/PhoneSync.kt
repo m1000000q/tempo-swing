@@ -29,6 +29,14 @@ object PhoneSync {
 
     fun deleteRaw(ctx: Context, ts: Long) = delete(ctx, "/raw/$ts")
 
+    /** Shots measured in Distancias (all rounds), same encoding as on the watch. */
+    fun pushShots(ctx: Context, encoded: String) = put(ctx) {
+        PutDataMapRequest.create("/shots").apply {
+            dataMap.putString("shots", encoded)
+            dataMap.putLong("updated", System.currentTimeMillis())
+        }
+    }
+
     fun pushPutts(ctx: Context, encoded: String) = put(ctx) {
         PutDataMapRequest.create("/putts").apply {
             dataMap.putString("putts", encoded)

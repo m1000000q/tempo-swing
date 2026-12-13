@@ -27,6 +27,7 @@ class ShotsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        settings.saveShots(settings.shots(), this)
         d = resources.displayMetrics.density
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -74,7 +75,7 @@ class ShotsActivity : Activity() {
         list.addView(text("Tocá un golpe: palo · mantené: borrar", 11f, grey).apply { setPadding(0, (10 * d).toInt(), 0, 0) })
         if (shots.isNotEmpty()) list.addView(pill("Borrar todo (mantené)", Color.rgb(70, 30, 30), onClick = {
             Toast.makeText(this, "Mantené apretado para borrar", Toast.LENGTH_SHORT).show()
-        }, onLong = { settings.saveShots(emptyList()); showRound() }))
+        }, onLong = { settings.saveShots(emptyList(), this); showRound() }))
     }
 
     private fun pickClub(s: Shot) {
@@ -83,7 +84,7 @@ class ShotsActivity : Activity() {
         for (c in CLUBS + "Sin palo") {
             pill(c, if (c == s.club) Color.rgb(10, 107, 52) else Color.rgb(28, 40, 32), onClick = {
                 val i = shots.indexOfFirst { it.ts == s.ts && it.hole == s.hole }
-                if (i >= 0) { shots[i] = s.copy(club = if (c == "Sin palo") "" else c); settings.saveShots(shots) }
+                if (i >= 0) { shots[i] = s.copy(club = if (c == "Sin palo") "" else c); settings.saveShots(shots, this) }
                 showRound()
             }).also { list.addView(it) }
         }
@@ -102,7 +103,7 @@ class ShotsActivity : Activity() {
             val x = shots[j]
             if (x.hole == s.hole && x.ts / ShotTracker.DAY == s.ts / ShotTracker.DAY) shots[j] = x.copy(n = ++n)
         }
-        settings.saveShots(shots)
+        settings.saveShots(shots, this)
         showRound()
     }
 

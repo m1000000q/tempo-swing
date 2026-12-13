@@ -10,6 +10,8 @@ App de Wear OS (Galaxy Watch4 o más nuevo) con tres pantallas:
   el green. Un swing de práctica en el mismo lugar no cuenta doble. Tocar la línea de golpe lo
   marca a mano (chips, o si no lo detectó); mantenerla abre la lista, donde se elige el palo de
   cada golpe, se borran los falsos y se ve el promedio por palo.
+  Los golpes se pasan al móvil: pestaña Golpes, con la distancia por palo (promedio, más corto y
+  más largo) y cada vuelta hoyo por hoyo; se exportan en golpes.csv.
   Mantener apretada la pantalla vuelve a descargar el campo.
 - **Tempo**: giroscopio a 200 Hz. Detecta address, tope e impacto y da el ratio subida:bajada
   (referencia 3:1) con un consejo corto.

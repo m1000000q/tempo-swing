@@ -83,3 +83,38 @@ class Trace(val along: List<Double>, val side: List<Double>, val top: Int, val i
         } catch (_: Exception) { null }
     }
 }
+
+/** The clubs in bag order, as the watch offers them. */
+val CLUBS = listOf("Driver", "Madera 3", "Madera 5", "Híbrido", "Hierro 4", "Hierro 5", "Hierro 6", "Hierro 7",
+    "Hierro 8", "Hierro 9", "PW", "GW", "SW", "LW")
+
+/**
+ * A shot measured on the watch (Distancias): hole, number on the hole, from and to (lat/lon; to
+ * missing = not measured), club ("" = not chosen), time, and whether a swing marked it (else by hand).
+ */
+data class Shot(val hole: Int, val n: Int, val fromLat: Double, val fromLon: Double,
+                val toLat: Double?, val toLon: Double?, val club: String, val ts: Long, val auto: Boolean) {
+    val metres: Int? get() = if (toLat == null || toLon == null) null else distM(fromLat, fromLon, toLat, toLon).toInt()
+}
+
+/** Metres between two points (equirectangular, plenty for a golf hole). */
+fun distM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val k = Math.cos(Math.toRadians((lat1 + lat2) / 2))
+    return Math.hypot((lon2 - lon1) * k * 111_320.0, (lat2 - lat1) * 111_320.0)
+}
+
+fun parseShots(s: String): List<Shot> = s.split(";").filter { it.isNotBlank() }.mapNotNull { r ->
+    val f = r.split(",")
+    try {
+        Shot(f[0].toInt(), f[1].toInt(), f[2].toDouble(), f[3].toDouble(), f[4].toDoubleOrNull(), f[5].toDoubleOrNull(),
+            f[6], f[7].toLong(), f[8] == "1")
+    } catch (_: Exception) { null }
+}
+
+/** Distances of one club over the measured shots. */
+data class ClubStat(val club: String, val avg: Int, val min: Int, val max: Int, val n: Int)
+
+fun clubStats(shots: List<Shot>): List<ClubStat> =
+    shots.filter { it.club.isNotEmpty() && it.metres != null }.groupBy { it.club }
+        .map { (c, v) -> val m = v.map { it.metres!! }; ClubStat(c, m.average().toInt(), m.min(), m.max(), m.size) }
+        .sortedBy { CLUBS.indexOf(it.club).let { i -> if (i < 0) 99 else i } }

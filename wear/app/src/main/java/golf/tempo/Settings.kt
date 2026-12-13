@@ -62,7 +62,11 @@ class Settings(ctx: Context) {
 
     /** Shots of the round being played (Distancias). */
     fun shots(): MutableList<Shot> = parseShots(p.getString("shots", "") ?: "")
-    fun saveShots(list: List<Shot>) { p.edit().putString("shots", encodeShots(list)).apply() }
+    fun saveShots(list: List<Shot>, ctx: Context? = null) {
+        val enc = encodeShots(list)
+        p.edit().putString("shots", enc).apply()
+        ctx?.let { PhoneSync.pushShots(it, enc) }
+    }
 
     fun swings(): MutableList<Swing> =
         (p.getString("swings", "") ?: "").split(";").filter { it.isNotBlank() }.mapNotNull {

@@ -429,3 +429,39 @@ class HeadTraceView(ctx: Context) : View(ctx) {
         return true
     }
 }
+
+/** Distance per club: a bar to the average and a thin line from the shortest to the longest shot. */
+class ClubChart(ctx: android.content.Context) : View(ctx) {
+    var stats: List<ClubStat> = emptyList(); set(v) { field = v; requestLayout(); invalidate() }
+    private val d = resources.displayMetrics.density
+    private val rowH = 30 * d
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.INK; textSize = 13 * d; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.INK; textSize = 13 * d; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+    private val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.MUTED; textSize = 10.5f * d }
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.GREEN }
+    private val range = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.DEEP; strokeWidth = 2 * d; strokeCap = Paint.Cap.ROUND }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = P.LINE; strokeWidth = 1 * d }
+
+    override fun onMeasure(w: Int, h: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(w), (stats.size * rowH + 18 * d).toInt())
+
+    override fun onDraw(c: Canvas) {
+        if (stats.isEmpty()) return
+        val left = 78 * d; val right = width - 70 * d
+        val top = (stats.maxOf { it.max }.coerceAtLeast(50) + 24) / 25 * 25   // round up to 25 m
+        fun x(m: Int) = left + (right - left) * m / top
+        val step = if (top > 150) 50 else 25
+        for (m in 0..top step step) {
+            c.drawLine(x(m), 0f, x(m), stats.size * rowH, grid)
+            c.drawText("$m", x(m) - muted.measureText("$m") / 2, stats.size * rowH + 13 * d, muted)
+        }
+        stats.forEachIndexed { i, s ->
+            val cy = i * rowH + rowH / 2
+            c.drawText(s.club, 0f, cy + 5 * d, label)
+            c.drawRoundRect(left, cy - 7 * d, x(s.avg), cy + 7 * d, 7 * d, 7 * d, bar)
+            if (s.n > 1) c.drawLine(x(s.min), cy, x(s.max), cy, range)
+            c.drawText("${s.avg} m", right + 8 * d, cy + 2 * d, value)
+            c.drawText(if (s.n == 1) "1 golpe" else "${s.n} golpes", right + 8 * d, cy + 13 * d, muted)
+        }
+    }
+}

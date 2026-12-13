@@ -38,8 +38,10 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     private var updated = 0L
     private var sel = -1
     private var avg: DoubleArray? = null
-    /** 0 = swing tempo, 1 = putt. */
+    /** 0 = swing tempo, 1 = putt, 2 = shots on the course. */
     private var mode = 0
+    private var shots: List<Shot> = emptyList()
+    private var shotsUpdated = 0L
     /** Putts shown: what the watch sent minus the ones discarded on the phone. */
     private var putts: List<Putt> = emptyList()
     private var allPutts: List<Putt> = emptyList()
@@ -127,6 +129,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 if (path == "/swings") {
                     swings = parseSwings(map.getString("swings") ?: "")
                     min = map.getDouble("min", 2.5); max = map.getDouble("max", 3.5); updated = map.getLong("updated")
+                } else if (path == "/shots") {
+                    shots = parseShots(map.getString("shots") ?: ""); shotsUpdated = map.getLong("updated")
                 } else if (path == "/putts") {
                     setPutts(parsePutts(map.getString("putts") ?: "")); puttUpdated = map.getLong("updated")
                 } else if (path.startsWith("/putt_raw/")) {
@@ -157,14 +161,67 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         puttTraces.clear(); puttTraces.putAll(traces); replay = false; render()
     }
 
+    /** Shows a given set of shots (tests and previews), on the Golpes tab. */
+    fun showShots(list: List<Shot>, at: Long) { shots = list; shotsUpdated = at; mode = 2; render() }
+
     private fun render() {
-        title.text = if (mode == 0) "Tempo" else "Putt"
+        title.text = listOf("Tempo", "Putt", "Golpes")[mode]
         tabs.removeAllViews()
-        listOf("Swing", "Putt").forEachIndexed { k, label ->
+        listOf("Swing", "Putt", "Golpes").forEachIndexed { k, label ->
             tabs.addView(pill(label, filled = mode == k) { if (mode != k) { mode = k; render() } },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { if (k > 0) leftMargin = dp(8) })
         }
-        if (mode == 1) renderPutts() else renderSwings()
+        when (mode) { 1 -> renderPutts(); 2 -> renderShots(); else -> renderSwings() }
+    }
+
+    private fun renderShots() {
+        val fmt = SimpleDateFormat("d MMM · HH:mm", es)
+        val measured = shots.filter { it.metres != null }
+        status.text = if (shotsUpdated == 0L) "Todavía no llegaron golpes. Jugá con Distancias abierta en el reloj."
+            else "${fmt.format(Date(shotsUpdated))} · ${measured.size} golpes medidos"
+        body.removeAllViews()
+        if (shots.isEmpty()) {
+            body.addView(card().apply {
+                addView(text("Cómo se usa", 15f, P.INK, bold))
+                addView(text("En la cancha abrí Distancias en el reloj. Cada swing marca un golpe donde estás parada y mide el " +
+                    "anterior, de bola a bola. En el reloj, mantené apretada la línea de golpe para elegir el palo de cada uno.",
+                    13f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            return
+        }
+        val stats = clubStats(shots)
+        body.addView(section("Cuánto hacés con cada palo"))
+        body.addView(card().apply {
+            if (stats.isEmpty()) addView(text("Todavía no hay golpes medidos con palo. Elegí el palo de cada golpe en el reloj " +
+                "(Distancias › mantené la línea de golpe).", 13f, P.MUTED))
+            else {
+                addView(ClubChart(this@MainActivity).apply { this.stats = stats }, LinearLayout.LayoutParams(-1, -2))
+                addView(legend(P.GREEN to "promedio", P.DEEP to "más corto – más largo"))
+            }
+            val noClub = measured.count { it.club.isEmpty() }
+            if (noClub > 0) addView(text(if (noClub == 1) "1 golpe medido sin palo: elegilo en el reloj."
+                else "$noClub golpes medidos sin palo: elegilos en el reloj.", 12f, P.AMBER, medium).apply { setPadding(0, dp(8), 0, 0) })
+        }, LinearLayout.LayoutParams(-1, -2))
+        body.addView(section("Vueltas"))
+        val dayFmt = SimpleDateFormat("EEEE d 'de' MMMM", es)
+        val byDay = shots.groupBy { SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(it.ts)) }.toSortedMap(reverseOrder())
+        for ((_, day) in byDay) {
+            body.addView(card().apply {
+                addView(text(dayFmt.format(Date(day.first().ts)).replaceFirstChar { it.uppercase() }, 15f, P.INK, bold))
+                val holes = day.map { it.hole }.distinct().size
+                addView(text("$holes ${if (holes == 1) "hoyo" else "hoyos"} · ${day.size} golpes marcados", 12f, P.MUTED).apply { setPadding(0, 0, 0, dp(6)) })
+                for ((hole, hs) in day.groupBy { it.hole }) {
+                    addView(LinearLayout(this@MainActivity).apply {
+                        setPadding(0, dp(5), 0, dp(5))
+                        addView(text("$hole", 15f, P.DEEP, bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(30), -2))
+                        addView(text(hs.sortedBy { it.n }.joinToString("  ·  ") { s ->
+                            "${s.club.ifEmpty { "¿palo?" }} ${s.metres?.let { "$it m" } ?: "sin medir"}"
+                        }, 13f, P.INK), LinearLayout.LayoutParams(0, -2, 1f))
+                    })
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        body.addView(pill("Exportar CSV", filled = true) { export() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
     }
 
     private fun renderPutts() {
@@ -529,6 +586,13 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             files.add(File(dir, "putts_crudos.csv").apply {
                 writeText("ts,descartado,t_s,ax,ay,az,gx,gy,gz\n" + puttRaws.toSortedMap().entries.joinToString("") { (ts, v) ->
                     v.first.lines().drop(1).filter { it.isNotBlank() }.joinToString("") { "$ts,${v.second ?: ""},$it\n" }
+                })
+            })
+        }
+        if (shots.isNotEmpty()) {
+            files.add(File(dir, "golpes.csv").apply {
+                writeText("fecha,hoyo,golpe,palo,metros,lat_desde,lon_desde,lat_hasta,lon_hasta,marcado\n" + shots.joinToString("\n") { s ->
+                    "${fmt.format(Date(s.ts))},${s.hole},${s.n},${s.club},${s.metres ?: ""},${s.fromLat},${s.fromLon},${s.toLat ?: ""},${s.toLon ?: ""},${if (s.auto) "swing" else "a mano"}"
                 })
             })
         }
