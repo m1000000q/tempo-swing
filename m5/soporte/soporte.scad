@@ -7,8 +7,8 @@
 
 /* [Grip: MEDIR] */
 grip_end_d   = 28;   // diámetro de la punta del grip (si es ovalada, el más chico)
-hole_d       = 4;    // diámetro del agujero de la punta
-hole_depth   = 15;   // cuánto entra un palillo en el agujero
+hole_d       = 3;    // diámetro del agujerito de la tapa de la punta (STL para 2, 3 y 4 mm)
+hole_depth   = 15;   // abajo de la tapa la varilla es hueca: 12 mm de tornillo entran siempre
 
 /* [M5StickC PLUS2, del plano oficial] */
 m5_l = 48;           // largo
@@ -24,7 +24,7 @@ boss_d    = 5.0;
 m2_clear  = 2.4;     // agujero de paso para M2
 disc_h    = 2.5;     // disco que apoya en la punta del grip (deja lugar a las cabezas de los M2)
 screw_len = min(12, hole_depth - 1);
-screw_core = hole_d + 0.4;      // muerde la goma del agujero
+screw_core = hole_d + 0.4;      // núcleo apenas más grueso que el agujero: el filete corta la goma de la tapa
 screw_thread = 1.6;             // alto del filete
 screw_pitch = 2.5;
 
