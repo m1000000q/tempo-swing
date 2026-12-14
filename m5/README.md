@@ -22,3 +22,7 @@ Probar el detector en la PC con los putts grabados en el reloj:
 Bluetooth: servicio UART de Nordic (6E400001-…), líneas de texto. Del móvil: `TIME <ms>`,
 `SYNC <ts>` (manda los putts guardados después de ts y `END`), `LEFTY 0|1`, `INFO`. Del M5:
 `INFO …` y `PUTT <cara,tempo,vel,subida,subida_ms,bajada_ms,ts,impacto,path>#<recorrido>`.
+
+En el móvil (Golf MOVIL 0.22 o más nueva): con la app abierta busca el M5, se conecta sola, le pone
+la hora y le pide los putts nuevos (`SYNC` desde el último que tiene). Se guardan en el móvil
+(`m5_putts.txt`) y aparecen en la pestaña Putt junto con los del reloj, con su recorrido.

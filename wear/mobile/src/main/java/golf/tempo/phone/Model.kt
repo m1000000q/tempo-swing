@@ -55,13 +55,30 @@ fun cause(sw: Swing, earlier: List<Swing>, min: Double, max: Double): String? {
  * Path + out-to-in / − in-to-out (right-hander), NaN when the watch's path is not calibrated.
  */
 data class Putt(val faceDeg: Double, val tempo: Double, val speed: Double, val backDeg: Double, val backMs: Int, val downMs: Int, val ts: Long,
-                val pathDeg: Double = Double.NaN)
+                val pathDeg: Double = Double.NaN, val fromM5: Boolean = false)
 
 fun parsePutts(s: String): List<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
     val f = it.split(",")
     try { Putt(f[0].toDouble(), f[1].toDouble(), f[2].toDouble(), f[3].toDouble(), f[4].toInt(), f[5].toInt(), f[6].toLong(),
         f.getOrNull(8)?.toDoubleOrNull() ?: Double.NaN) } catch (_: Exception) { null }
 }
+
+/**
+ * One line from the M5 putt sensor: "PUTT face,tempo,speed,back,backMs,downMs,ts,shock,path#top|impact|mm,mm;…[|L]".
+ * Same fields as the watch's putts; the trace after '#' may be missing.
+ */
+fun parseM5Putt(line: String): Pair<Putt, Trace?>? {
+    if (!line.startsWith("PUTT ")) return null
+    val body = line.substring(5).trim()
+    val hash = body.indexOf('#')
+    val p = parsePutts(if (hash < 0) body else body.substring(0, hash)).firstOrNull() ?: return null
+    return p.copy(fromM5 = true) to (if (hash < 0) null else Trace.parse(body.substring(hash + 1)))
+}
+
+/** The M5's "INFO fw=0.2 bat=80 lefty=0 path=si" as a map. */
+fun parseM5Info(line: String): Map<String, String> =
+    if (!line.startsWith("INFO")) emptyMap()
+    else line.substring(4).trim().split(" ").mapNotNull { it.split("=", limit = 2).takeIf { f -> f.size == 2 }?.let { f -> f[0] to f[1] } }.toMap()
 
 fun faceLabel(deg: Double) = if (Math.abs(deg) < 0.25) "Cuadrada" else if (deg > 0) "Cerrada" else "Abierta"
 

@@ -49,6 +49,46 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
     /** Putts discarded on the phone (a bad swing, the sensor left on), by putt time. */
     private val discarded by lazy { HashSet(prefs.getStringSet("discarded", emptySet())!!.mapNotNull { it.toLongOrNull() }) }
 
+    /** Putts from the watch; the M5's come from [m5]. Both are shown together, by time. */
+    private var watchPutts: List<Putt> = emptyList()
+    private val m5Traces = HashMap<Long, Trace>()
+    private val m5 by lazy { M5Link(this) { onM5() } }
+    private var m5Asked = false
+
+    private fun mergePutts() {
+        val fromM5 = m5.putts()
+        m5Traces.clear(); fromM5.forEach { (p, t) -> if (t != null) m5Traces[p.ts] = t }
+        val keepSel = putts.getOrNull(puttSel)?.ts
+        val wasLast = puttSel == putts.lastIndex
+        setPutts((watchPutts + fromM5.map { it.first }).sortedBy { it.ts })
+        if (!wasLast && keepSel != null) putts.indexOfFirst { it.ts == keepSel }.takeIf { it >= 0 }?.let { puttSel = it }
+        else puttSel = putts.lastIndex
+    }
+
+    private fun onM5() {
+        val n = allPutts.size
+        mergePutts()
+        if (allPutts.size != n && puttUpdated == 0L) puttUpdated = System.currentTimeMillis()
+        if (mode == 1) render()
+    }
+
+    private val blePerms get() = if (android.os.Build.VERSION.SDK_INT >= 31)
+        arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun hasBlePerms() = blePerms.all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+
+    /** Connects to the M5 while the app is open; asks for Bluetooth permission once, the rest from the M5 card. */
+    private fun startM5(ask: Boolean) {
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE)) return
+        if (hasBlePerms()) m5.start()
+        else if (ask) requestPermissions(blePerms, 7)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == 7 && hasBlePerms()) m5.start()
+        if (mode == 1) render()
+    }
+
     private fun setPutts(list: List<Putt>) {
         allPutts = list; putts = list.filter { it.ts == 0L || it.ts !in discarded }
         if (puttSel !in putts.indices) puttSel = putts.lastIndex
@@ -115,8 +155,11 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         }.start()
     }
 
-    override fun onResume() { super.onResume(); Wearable.getDataClient(this).addListener(this); load() }
-    override fun onPause() { super.onPause(); Wearable.getDataClient(this).removeListener(this) }
+    override fun onResume() {
+        super.onResume(); Wearable.getDataClient(this).addListener(this); load()
+        mergePutts(); startM5(ask = !m5Asked); m5Asked = true
+    }
+    override fun onPause() { super.onPause(); Wearable.getDataClient(this).removeListener(this); m5.stop() }
     override fun onDataChanged(events: DataEventBuffer) { events.release(); load() }
 
     /** Reads every data item the watch has put: /swings and /raw/<ts>. */
@@ -132,7 +175,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 } else if (path == "/shots") {
                     shots = parseShots(map.getString("shots") ?: ""); shotsUpdated = map.getLong("updated")
                 } else if (path == "/putts") {
-                    setPutts(parsePutts(map.getString("putts") ?: "")); puttUpdated = map.getLong("updated")
+                    watchPutts = parsePutts(map.getString("putts") ?: ""); puttUpdated = map.getLong("updated")
                 } else if (path.startsWith("/putt_raw/")) {
                     puttRaws[map.getLong("ts")] = (map.getString("csv") ?: "") to map.getString("rejected")
                     Trace.parse(map.getString("trace"))?.let { puttTraces[map.getLong("ts")] = it }
@@ -142,6 +185,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 }
             }
             buf.release()
+            mergePutts()
             if (sel !in swings.indices) sel = swings.lastIndex
             if (puttSel !in putts.indices) puttSel = putts.lastIndex
             avg = averageTrace(swings, raws)
@@ -226,14 +270,16 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
 
     private fun renderPutts() {
         val fmt = SimpleDateFormat("d MMM · HH:mm", es)
-        status.text = if (puttUpdated == 0L) "Todavía no llegaron putts. Abrí Putt en el reloj."
+        status.text = if (allPutts.isEmpty()) "Todavía no llegaron putts del reloj ni del M5."
             else "${fmt.format(Date(puttUpdated))} · ${putts.size} putts" + (allPutts.size - putts.size).let { if (it == 1) " · 1 descartado" else if (it > 1) " · $it descartados" else "" }
         body.removeAllViews()
+        body.addView(m5Card(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         if (putts.isEmpty() && allPutts.isNotEmpty()) body.addView(restoreButton())
         if (putts.isEmpty()) {
             body.addView(card().apply {
                 addView(text("Cómo se usa", 15f, P.INK, bold))
-                addView(text("Atá el reloj al grip del putter con un velcro, abrí Putt, tocá para empezar y quedate quieto en el " +
+                addView(text("Con el M5: prendelo, dejá esta app abierta cerca y se conecta solo; los putts que guardó aparecen acá.\n" +
+                    "Con el reloj: atalo al grip del putter, abrí Putt, tocá para empezar y quedate quieto en el " +
                     "address hasta que el arco se ponga verde. Cada putt aparece acá.", 13f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
             return
@@ -318,6 +364,34 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         })
     }
 
+    /** Connection to the M5 putt sensor: state, battery, and what to do when it can't connect. */
+    private fun m5Card() = card().apply {
+        val st = m5.state
+        val info = m5.info
+        val (head, sub) = when {
+            !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE) -> "M5: este celular no tiene Bluetooth LE" to ""
+            !hasBlePerms() -> "M5: falta el permiso de Bluetooth" to "Tocá para darlo; sin eso la app no puede buscar el M5."
+            m5.bluetoothOff -> "M5: el Bluetooth del celular está apagado" to "Prendelo y se conecta solo."
+            st == M5Link.State.CONNECTED -> "M5 conectado" to listOfNotNull(
+                info["bat"]?.let { "batería $it%" },
+                if (info["path"] == "no") "path sin calibrar" else null,
+                when (m5.lastSyncNew) { 0 -> "sin putts nuevos"; 1 -> "1 putt nuevo"; else -> "${m5.lastSyncNew} putts nuevos" }).joinToString(" · ")
+            st == M5Link.State.SYNCING -> "M5: pasando los putts…" to ""
+            st == M5Link.State.CONNECTING -> "M5: conectando…" to ""
+            else -> "M5: buscando…" to "Prendé el M5 y dejalo cerca. Si no lo usás, ignorá esto."
+        }
+        addView(LinearLayout(this@MainActivity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL
+                    setColor(when (st) { M5Link.State.CONNECTED -> P.DEEP; M5Link.State.OFF -> Color.GRAY; else -> P.AMBER }) }
+            }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
+            addView(text(head, 14f, P.INK, bold), LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        if (sub.isNotEmpty()) addView(text(sub, 12f, P.MUTED).apply { setPadding(dp(20), dp(2), 0, 0) })
+        if (!hasBlePerms()) setOnClickListener { startM5(ask = true) }
+    }
+
     private fun puttDetail(i: Int, fmt: SimpleDateFormat): View {
         val pt = putts[i]
         return LinearLayout(this).apply {
@@ -332,14 +406,14 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
                 addView(LinearLayout(this@MainActivity).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(text(String.format(es, "%.1f°", Math.abs(pt.faceDeg)), 30f, bandColor(faceBand(pt.faceDeg)), bold), LinearLayout.LayoutParams(0, -2, 1f))
-                    if (pt.ts > 0) addView(text(fmt.format(Date(pt.ts)), 12f, P.MUTED, medium))
+                    if (pt.ts > 0) addView(text((if (pt.fromM5) "M5 · " else "Reloj · ") + fmt.format(Date(pt.ts)), 12f, P.MUTED, medium))
                 })
                 addView(chip("Cara " + faceLabel(pt.faceDeg).lowercase(es),
                     if (faceBand(pt.faceDeg) == Band.GOOD) Color.argb(30, 36, 160, 94) else Color.argb(28, 222, 78, 64),
                     if (faceBand(pt.faceDeg) == Band.GOOD) P.DEEP else P.RED))
             })
             addView(card().apply {
-                val tr = puttTraces[pt.ts]
+                val tr = puttTraces[pt.ts] ?: m5Traces[pt.ts]
                 if (tr != null) {
                     addView(HeadTraceView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg; trace = tr; if (!replay) showAll() }, LinearLayout.LayoutParams(-1, dp(190)))
                     addView(text("Recorrido de la cabeza como lo ves desde el address (el desvío lateral ×2). Tocá para repetirlo.", 11f, P.MUTED))
