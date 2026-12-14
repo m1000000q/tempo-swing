@@ -3,8 +3,9 @@
 // The MPU6886 is read at 400 Hz by its own task; putt.h (the watch's detector, ported) finds each
 // putt. The screen shows face, path and tempo; every putt is stored in flash with its head trace
 // and sent over Bluetooth LE (Nordic UART service) to the phone app, which can also ask for the
-// stored ones. Buttons: M5 (front) pause / resume, hold it to calibrate the path; side button
-// changes the view (numbers / trace), hold it to switch off.
+// stored ones. It always measures. Buttons: M5 (front) numbers / trace; side button opens the
+// menu (calibrate the path, right / left-handed, new session, switch off), where the side button
+// moves and M5 chooses. The bottom line always says what the buttons do.
 #include <M5Unified.h>
 #include <NimBLEDevice.h>
 #include <LittleFS.h>
@@ -13,7 +14,7 @@
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.1";
+static const char* FW = "0.2";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -51,7 +52,6 @@ static std::mutex mtx;
 static std::deque<Item> outbox;          // putts to store, show and send
 static std::deque<std::string> rejects;  // reasons, for the screen
 static volatile putt::State detState = putt::State::WAIT_STILL;
-static volatile bool paused = false;
 static volatile bool wantReset = false;
 static putt::Detector det;
 static double gyrOffset[3] = { 0, 0, 0 };
@@ -104,7 +104,6 @@ static void sensorLoop(void*) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (wantReset) { det.reset(); pendingTrace = false; wantReset = false; }
-        if (paused) continue;
         if (!imuRead(a, g)) continue;
         double t = esp_timer_get_time() / 1e6;
         det.feedAccel(a[0], a[1], a[2]);
@@ -260,16 +259,15 @@ static void parseTrace(const std::string& line, putt::Trace& tr) {
 static void drawStatus() {
     canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2);
     const char* st; uint16_t col;
-    if (paused) { st = "Pausa (boton M5)"; col = GREY; }
-    else if (calibrating >= 0) { st = "Calibrando path"; col = C_BLUE; }
+    if (calibrating >= 0) { st = "Calibrando path"; col = C_BLUE; }
     else switch (detState) {
         case putt::State::ARMED: st = "Listo"; col = C_GREEN; break;
         case putt::State::BACKSWING: case putt::State::DOWNSWING: st = "Golpe..."; col = AMBER; break;
-        default: st = "Quieta en el address"; col = GREY;
+        default: st = "Quieta en el address..."; col = GREY;
     }
     canvas.fillCircle(8, 9, 4, col);
     canvas.setTextColor(col); canvas.drawString(st, 17, 1);
-    char b[24]; snprintf(b, sizeof b, "%s %d%%", connected ? "BT" : "", (int)M5.Power.getBatteryLevel());
+    char b[40]; snprintf(b, sizeof b, "%s%d%%", connected ? "BT " : "", (int)M5.Power.getBatteryLevel());
     canvas.setTextDatum(top_right); canvas.setTextColor(connected ? C_BLUE : GREY); canvas.drawString(b, 238, 1);
 }
 
@@ -280,15 +278,15 @@ static void drawNumbers() {
         canvas.setTextColor(C_WHITE); canvas.setFont(&fonts::FreeSansBold18pt7b);
         snprintf(b, sizeof b, "%d / %d", calibrating, CALIB_PUTTS); canvas.drawString(b, 120, 58);
         canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
-        canvas.drawString("putts rectos siguiendo una linea", 120, 92);
-        if (!calibMsg.empty()) { canvas.setTextColor(AMBER); canvas.drawString(calibMsg.c_str(), 120, 112); }
+        canvas.drawString("putts rectos siguiendo una linea", 120, 86);
+        if (!calibMsg.empty()) { canvas.setTextColor(AMBER); canvas.drawString(calibMsg.c_str(), 120, 104); }
         return;
     }
     if (!haveLast) {
         canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
         canvas.drawString("Quedate quieta en el address", 120, 52);
         canvas.drawString("y patea cuando diga Listo", 120, 72);
-        if (!calibMsg.empty()) { canvas.setTextColor(C_GREEN); canvas.drawString(calibMsg.c_str(), 120, 102); }
+        if (!calibMsg.empty()) { canvas.setTextColor(C_GREEN); canvas.drawString(calibMsg.c_str(), 120, 98); }
         return;
     }
     // face (left) and path (right)
@@ -303,9 +301,9 @@ static void drawNumbers() {
     if (!std::isnan(last.pathDeg)) canvas.drawString(pathWord(last.pathDeg), 180, 78);
     canvas.drawFastVLine(120, 26, 70, DIM);
     snprintf(b, sizeof b, "Tempo %.1f:1   %.0f grados   %.1f m/s", last.tempo, last.backDeg, last.speed);
-    canvas.setTextColor(C_WHITE); canvas.drawString(b, 120, 99);
-    snprintf(b, sizeof b, count == 1 ? "1 putt" : "%d putts", count);
-    canvas.setTextColor(GREY); canvas.drawString(b, 120, 117);
+    canvas.setTextColor(C_WHITE); canvas.drawString(b, 120, 96);
+    snprintf(b, sizeof b, "#%d", count);
+    canvas.setTextDatum(top_right); canvas.setTextColor(GREY); canvas.drawString(b, 237, 22);
 }
 
 /** The head seen from above as the golfer sees it: target to the left for a right-hander. */
@@ -313,9 +311,9 @@ static void drawTrace() {
     if (!haveLast || lastTrace.along.size() < 2) {
         canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY); canvas.drawString("Sin recorrido", 120, 70); return;
     }
-    const float x0 = 120, y0 = 72, sx = 300, sy = 600;  // px per m: 30 cm = 90 px; side zoomed ×2
+    const float x0 = 120, y0 = 66, sx = 300, sy = 600;  // px per m: 30 cm = 90 px; side zoomed ×2
     int dir = det.leftHanded ? 1 : -1;
-    for (int cm = -30; cm <= 30; cm += 10) canvas.drawFastVLine(x0 + dir * cm / 100.0f * sx, 26, 90, cm == 0 ? 0x4208 : DIM);
+    for (int cm = -30; cm <= 30; cm += 10) canvas.drawFastVLine(x0 + dir * cm / 100.0f * sx, 22, 92, cm == 0 ? 0x4208 : DIM);
     canvas.drawFastHLine(10, y0, 220, DIM);
     uint16_t through = std::isnan(last.pathDeg) ? C_WHITE : valueColour(last.pathDeg);
     for (size_t i = 1; i < lastTrace.along.size(); i++) {
@@ -327,18 +325,71 @@ static void drawTrace() {
     if (lastTrace.impact >= 0 && lastTrace.impact < (int)lastTrace.along.size())
         canvas.fillCircle(x0 + dir * lastTrace.along[lastTrace.impact] * sx, y0 + lastTrace.side[lastTrace.impact] * sy, 3, C_WHITE);
     canvas.setTextDatum(bottom_left); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
-    canvas.drawString(det.leftHanded ? "objetivo ->" : "<- objetivo", det.leftHanded ? 155 : 6, 134);
+    canvas.drawString(det.leftHanded ? "objetivo ->" : "<- objetivo", det.leftHanded ? 160 : 6, 114);
+}
+
+// ---------- menu (side button moves, M5 chooses) ----------
+enum MenuItem { M_BACK, M_CALIB, M_HAND, M_NEW, M_OFF, M_COUNT };
+static bool menuOpen = false; static int menuSel = 0; static uint32_t menuAt = 0;
+
+static std::string menuLabel(int i) {
+    switch (i) {
+        case M_BACK: return "Volver";
+        case M_CALIB: return std::isnan(det.pathOffset) ? "Calibrar path" : "Recalibrar path";
+        case M_HAND: return det.leftHanded ? "Golfista: zurda" : "Golfista: diestra";
+        case M_NEW: return "Nueva sesion (contador a 0)";
+        default: return "Apagar";
+    }
+}
+
+static void drawMenu() {
+    canvas.setFont(&fonts::Font2); canvas.setTextDatum(middle_left);
+    for (int i = 0; i < M_COUNT; i++) {
+        int y = 30 + i * 19;
+        if (i == menuSel) { canvas.fillRoundRect(8, y - 9, 224, 18, 5, C_BLUE); canvas.setTextColor(C_WHITE); }
+        else canvas.setTextColor(GREY);
+        canvas.drawString(menuLabel(i).c_str(), 16, y);
+    }
+}
+
+static void startCalibration() {
+    calibrating = 0; calibRaw.clear(); calibMsg.clear(); wantReset = true; view = 0;
+    M5.Speaker.tone(3000, 60);
+}
+
+static void choose(int i) {
+    menuOpen = false;
+    switch (i) {
+        case M_CALIB: startCalibration(); break;
+        case M_HAND: det.leftHanded = !det.leftHanded; prefs.putBool("lefty", det.leftHanded); menuOpen = true; menuAt = millis(); break;
+        case M_NEW: count = 0; haveLast = false; calibMsg.clear(); break;
+        case M_OFF: M5.Display.fillScreen(BG); delay(100); M5.Power.powerOff(); break;
+        default: break;
+    }
+}
+
+/** Bottom line: what the buttons do now (or why the last movement did not count). */
+static void drawHint() {
+    canvas.fillRect(0, 119, 240, 16, DIM);
+    canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
+    if (!lastReject.empty() && millis() - rejectAt < 2500 && !menuOpen) {
+        canvas.setTextColor(AMBER); canvas.drawString(("No conto: " + lastReject).c_str(), 120, 127); return;
+    }
+    canvas.setTextColor(0xC618);
+    const char* h = menuOpen ? "Lado: bajar     M5: elegir"
+        : calibrating >= 0 ? "M5: cancelar calibracion"
+        : view == 0 ? "M5: recorrido     Lado: menu" : "M5: numeros     Lado: menu";
+    canvas.drawString(h, 120, 127);
 }
 
 static void draw() {
     canvas.fillSprite(BG);
-    drawStatus();
-    if (view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
-    if (!lastReject.empty() && millis() - rejectAt < 2500) {
-        canvas.fillRect(0, 117, 240, 18, DIM);
-        canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(AMBER);
-        canvas.drawString(("No conto: " + lastReject).c_str(), 120, 126);
+    if (menuOpen) { canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE); canvas.drawString("Menu", 8, 1); drawMenu(); }
+    else {
+        drawStatus();
+        if (view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
     }
+    drawHint();
     canvas.pushSprite(0, 0);
 }
 
@@ -368,15 +419,17 @@ void setup() {
 
 void loop() {
     M5.update();
-    if (M5.BtnA.wasHold()) {
-        calibrating = 0; calibRaw.clear(); calibMsg.clear(); paused = false; wantReset = true; view = 0;
-        M5.Display.setBrightness(110); M5.Speaker.tone(3000, 60);
-    } else if (M5.BtnA.wasClicked()) {
-        if (calibrating >= 0) { calibrating = -1; calibMsg = "Calibracion cancelada"; }
-        else { paused = !paused; wantReset = true; M5.Display.setBrightness(paused ? 30 : 110); }
+    // buttons: M5 (front) = A, side = B. Presses, not holds: nothing happens by leaning on them.
+    if (menuOpen && millis() - menuAt > 15000) menuOpen = false;
+    if (M5.BtnB.wasPressed()) {
+        if (menuOpen) menuSel = (menuSel + 1) % M_COUNT; else { menuOpen = true; menuSel = 0; }
+        menuAt = millis();
     }
-    if (M5.BtnB.wasHold()) { M5.Display.fillScreen(BG); M5.Power.powerOff(); }
-    else if (M5.BtnB.wasClicked()) view = 1 - view;
+    if (M5.BtnA.wasPressed()) {
+        if (menuOpen) choose(menuSel);
+        else if (calibrating >= 0) { calibrating = -1; calibMsg = "Calibracion cancelada"; }
+        else view = 1 - view;
+    }
 
     std::deque<Item> got; std::deque<std::string> why, cmds;
     { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }

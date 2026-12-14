@@ -6,8 +6,10 @@ Firmware para el M5StickC PLUS2 atado al grip del putter. Lee el sensor de movim
 costado, el recorrido de la cabeza visto desde arriba. Cada putt queda guardado y se manda por
 Bluetooth al móvil.
 
-- Botón M5 (frente): pausa / sigue. Mantenerlo: calibrar el path (5 putts rectos siguiendo una línea).
-- Botón del costado: números / recorrido. Mantenerlo: apagar.
+- Mide siempre; no hay pausa. Abajo de la pantalla dice qué hace cada botón.
+- Botón M5 (frente): números / recorrido.
+- Botón del costado: menú (calibrar el path con 5 putts rectos, diestra / zurda, nueva sesión,
+  apagar). En el menú el costado baja y el M5 elige.
 - Al encender, dejarlo quieto un segundo (mide el error del giróscopo).
 
 Compilar: `pio run` → `.pio/build/stickc-plus2/firmware-merged.bin`, un solo archivo para grabar en
