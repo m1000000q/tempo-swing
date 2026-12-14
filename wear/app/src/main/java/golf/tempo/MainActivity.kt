@@ -52,6 +52,9 @@ class MainActivity : Activity() {
         if (!tournament) {
             list.addView(button("Tempo", dark, Color.rgb(255, 210, 63)) { open(TempoActivity::class.java) })
             list.addView(button("Putt", dark, Color.rgb(48, 209, 88)) { open(PuttActivity::class.java) })
+            list.addView(button("Putt muñeca", dark, Color.rgb(48, 209, 88)) {
+                startActivity(Intent(this, PuttActivity::class.java).putExtra(PuttActivity.WRIST, true))
+            })
             list.addView(button("Historial", dark, Color.WHITE) { open(HistoryActivity::class.java) })
             list.addView(button("Calibrar", dark, Color.WHITE) {
                 startActivity(Intent(this, TempoActivity::class.java).putExtra(TempoActivity.EXTRA_CALIBRATE, true))

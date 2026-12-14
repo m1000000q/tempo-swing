@@ -284,11 +284,17 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
             return
         }
-        val face = putts.map { it.faceDeg }
-        val m = face.average()
+        val face = putts.map { it.faceDeg }.filter { !it.isNaN() }
+        val nWrist = putts.count { it.wrist }
+        val m = if (face.isEmpty()) 0.0 else face.average()
         val sd = if (face.size > 1) Math.sqrt(face.sumOf { (it - m) * (it - m) } / (face.size - 1)) else 0.0
-        val within = putts.count { Math.abs(it.faceDeg) <= 1.0 } * 100.0 / putts.size
-        body.addView(row(
+        val within = if (face.isEmpty()) 0.0 else face.count { Math.abs(it) <= 1.0 } * 100.0 / face.size
+        if (face.isEmpty()) body.addView(card(dark = true).apply {
+            addView(text("Putt de muñeca", 13f, Color.argb(200, 255, 255, 255), medium))
+            addView(text("$nWrist ${if (nWrist == 1) "putt" else "putts"}", 32f, Color.WHITE, bold))
+            addView(chip("Tempo, backswing y velocidad · sin cara ni path", Color.argb(50, 255, 255, 255), Color.WHITE))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        else body.addView(row(
             card(dark = true).apply {
                 addView(text("Cara media", 13f, Color.argb(200, 255, 255, 255), medium))
                 addView(text(String.format(es, "%+.1f°", m), 40f, Color.WHITE, bold))
@@ -304,6 +310,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             } to 1f,
         ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
+        if (face.isNotEmpty() && nWrist > 0) body.addView(text("La cara y el path son de los ${face.size} putts con el sensor en el grip; " +
+            "los $nWrist de muñeca solo cuentan para tempo, velocidad y backswing.", 11f, Color.argb(220, 255, 255, 255)).apply { setPadding(dp(2), dp(8), 0, 0) })
         body.addView(section("Tu sesión"))
         fun med(f: (Putt) -> Double) = putts.map(f).sorted()[putts.size / 2]
         val tempo = med { it.tempo }; val speed = med { it.speed }; val back = med { it.backDeg }
@@ -314,8 +322,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         ))
 
         val paths = putts.map { it.pathDeg }.filter { !it.isNaN() }
-        body.addView(section("Path"))
-        if (paths.isEmpty()) body.addView(card().apply {
+        if (face.isNotEmpty()) body.addView(section("Path"))
+        if (face.isEmpty()) { } else if (paths.isEmpty()) body.addView(card().apply {
             addView(text("Sin calibrar", 15f, P.INK, bold))
             addView(text("En el reloj: Ajustes › Putt: calibrar path, y hacé 5 putts rectos siguiendo la línea de la alfombra " +
                 "con la cara cuadrada. Recalibrá cada vez que vuelvas a atar el reloj.", 13f, P.MUTED).apply { setPadding(0, dp(6), 0, 0) })
@@ -341,8 +349,8 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             }, LinearLayout.LayoutParams(-1, -2))
         }
 
-        body.addView(section("Cara por putt"))
-        body.addView(card().apply {
+        if (face.isNotEmpty()) body.addView(section("Cara por putt"))
+        if (face.isNotEmpty()) body.addView(card().apply {
             addView(FaceChart(this@MainActivity).apply {
                 putts = this@MainActivity.putts; selected = puttSel
                 onSelect = { puttSel = it; render() }
@@ -405,14 +413,16 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             addView(card().apply {
                 addView(LinearLayout(this@MainActivity).apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    addView(text(String.format(es, "%.1f°", Math.abs(pt.faceDeg)), 30f, bandColor(faceBand(pt.faceDeg)), bold), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(if (pt.wrist) text(String.format(es, "%.1f : 1", pt.tempo), 30f, P.INK, bold)
+                        else text(String.format(es, "%.1f°", Math.abs(pt.faceDeg)), 30f, bandColor(faceBand(pt.faceDeg)), bold), LinearLayout.LayoutParams(0, -2, 1f))
                     if (pt.ts > 0) addView(text((if (pt.fromM5) "M5 · " else "Reloj · ") + fmt.format(Date(pt.ts)), 12f, P.MUTED, medium))
                 })
-                addView(chip("Cara " + faceLabel(pt.faceDeg).lowercase(es),
+                if (pt.wrist) addView(chip("Tempo · reloj en la muñeca", Color.argb(24, 18, 33, 24), P.INK))
+                else addView(chip("Cara " + faceLabel(pt.faceDeg).lowercase(es),
                     if (faceBand(pt.faceDeg) == Band.GOOD) Color.argb(30, 36, 160, 94) else Color.argb(28, 222, 78, 64),
                     if (faceBand(pt.faceDeg) == Band.GOOD) P.DEEP else P.RED))
             })
-            addView(card().apply {
+            if (!pt.wrist) addView(card().apply {
                 val tr = puttTraces[pt.ts] ?: m5Traces[pt.ts]
                 if (tr != null) {
                     addView(HeadTraceView(this@MainActivity).apply { face = pt.faceDeg; path = pt.pathDeg; trace = tr; if (!replay) showAll() }, LinearLayout.LayoutParams(-1, dp(190)))
@@ -421,7 +431,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
             addView(rowTop(
                 puttTile("Path", if (pt.pathDeg.isNaN()) "—" else String.format(es, "%.1f", Math.abs(pt.pathDeg)), "°",
-                    if (pt.pathDeg.isNaN()) "sin calibrar" else pathLabel(pt.pathDeg).lowercase(es)) to 1f,
+                    if (pt.wrist) "no se mide en la muñeca" else if (pt.pathDeg.isNaN()) "sin calibrar" else pathLabel(pt.pathDeg).lowercase(es)) to 1f,
                 puttTile("Tempo", String.format(es, "%.1f", pt.tempo), ": 1", "${pt.backMs} / ${pt.downMs} ms") to 1f,
             ))
             addView(rowTop(
@@ -651,7 +661,7 @@ class MainActivity : Activity(), DataClient.OnDataChangedListener {
         if (allPutts.isNotEmpty()) {
             files.add(File(dir, "putts.csv").apply {
                 writeText("n,fecha,cara_deg,cara,path_deg,tempo,subida_ms,bajada_ms,velocidad_ms,backswing_deg,descartado\n" + allPutts.withIndex().joinToString("\n") { (i, p) ->
-                    "${i + 1},${if (p.ts > 0) fmt.format(Date(p.ts)) else ""},${String.format(Locale.US, "%.2f", p.faceDeg)},${faceLabel(p.faceDeg).lowercase(Locale.US)}," +
+                    "${i + 1},${if (p.ts > 0) fmt.format(Date(p.ts)) else ""},${if (p.wrist) "" else String.format(Locale.US, "%.2f", p.faceDeg)},${if (p.wrist) "muneca" else faceLabel(p.faceDeg).lowercase(Locale.US)}," +
                         "${if (p.pathDeg.isNaN()) "" else String.format(Locale.US, "%.2f", p.pathDeg)},"  +
                         "${String.format(Locale.US, "%.2f", p.tempo)},${p.backMs},${p.downMs},${String.format(Locale.US, "%.3f", p.speed)},${String.format(Locale.US, "%.1f", p.backDeg)}," +
                         if (p.ts != 0L && p.ts in discarded) "si" else ""

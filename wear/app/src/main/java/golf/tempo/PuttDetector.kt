@@ -103,6 +103,11 @@ class PuttDetector(
     }
 
     var state = State.WAIT_STILL; private set
+    /**
+     * The watch is on the lead wrist, not on the grip: the forearm swings with the pendulum, so
+     * tempo, backswing and speed hold, but its roll is not the face. Face and path come out NaN.
+     */
+    var wrist = false
 
     private var stillStart = -1.0
     private val accSum = DoubleArray(3); private val gyrSum = DoubleArray(3); private var stillN = 0
@@ -259,6 +264,7 @@ class PuttDetector(
         lastQ0 = q0.clone(); bias.copyInto(lastBias); lastStart = tStart; lastTop = tTop; lastImpact = tEnd
         lastDir = if (!pathOffset.isNaN()) pathOffset else if (!p.pathRaw.isNaN()) p.pathRaw else 0.0; lastLefty = leftHanded
         if (leftHanded) p = p.copy(faceDeg = -p.faceDeg, pathDeg = -p.pathDeg)
+        if (wrist) p = p.copy(faceDeg = Double.NaN, pathDeg = Double.NaN, pathRaw = Double.NaN)
         cross = null
         stillStart = -1.0
         setState(State.WAIT_STILL)

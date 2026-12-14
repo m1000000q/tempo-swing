@@ -26,7 +26,7 @@ class PuttDetectorTest {
 
     private fun simulate(hz: Double, back: Double, down: Double, ampDeg: Double, faceDeg: Double,
                          lefty: Boolean = false, seed: Int = 1, shockAfter: Double? = null,
-                         pathDeg: Double = 0.0, pathOffset: Double = Double.NaN): Putt? {
+                         pathDeg: Double = 0.0, pathOffset: Double = Double.NaN, wrist: Boolean = false, gyroNoise: Double = 0.01): Putt? {
         val a = Math.toRadians(ampDeg); val phi = Math.toRadians(faceDeg)
         val uTrue = doubleArrayOf(cos(0.7), sin(0.7), 0.0)
         val mount = mul(axisAngle(doubleArrayOf(0.0, 0.0, 1.0), 0.5), axisAngle(doubleArrayOf(1.0, 0.0, 0.0), 1.2))
@@ -34,7 +34,7 @@ class PuttDetectorTest {
         fun noise(s: Double) = s * sqrt(-2 * kotlin.math.ln(rnd.nextDouble().coerceAtLeast(1e-12))) * cos(2 * PI * rnd.nextDouble())
         val gb = doubleArrayOf(0.004, -0.006, 0.003)
         var out: Putt? = null
-        val d = PuttDetector(lefty, pathOffset, onPutt = { out = it })
+        val d = PuttDetector(lefty, pathOffset, onPutt = { out = it }).also { it.wrist = wrist }
         lastDetector = d
         val t0 = 1.5; val tTop = t0 + back; val tEnd = tTop + 1.6 * down
         val dt = 1 / hz
@@ -63,7 +63,7 @@ class PuttDetectorTest {
                 val hit = shockAfter != null && t >= tTop + down + shockAfter && t < tTop + down + shockAfter + 2 * dt
                 val j = if (hit) 15.0 else 0.0
                 d.feedAccel(acc[0] + j + noise(0.05), acc[1] + noise(0.05), acc[2] + noise(0.05))
-                d.feedGyro(t, dq[1] * k + gb[0] + noise(0.01), dq[2] * k + gb[1] + noise(0.01), dq[3] * k + gb[2] + noise(0.01))
+                d.feedGyro(t, dq[1] * k + gb[0] + noise(gyroNoise), dq[2] * k + gb[1] + noise(gyroNoise), dq[3] * k + gb[2] + noise(gyroNoise))
             }
             qPrev = q
             t += dt
@@ -130,6 +130,24 @@ class PuttDetectorTest {
         assertEquals(tr.impact, again.impact); assertEquals(tr.along.last(), again.along.last(), 0.001)
         assertTrue(!again.leftHanded)
         assertTrue(Trace.parse(Trace(tr.along, tr.side, tr.top, tr.impact, leftHanded = true).encode())!!.leftHanded)
+    }
+
+    /**
+     * Watch on the wrist: the forearm rolls much more than a face would (25°), and the arm is a bit
+     * shakier. Tempo, backswing and speed still come out; the face and path are NaN, not a rejection.
+     */
+    @Test fun wristPutt() {
+        for ((face, seed) in listOf(25.0 to 60, -18.0 to 61, 3.0 to 62)) {
+            val p = simulate(100.0, 0.70, 0.35, 11.0, face, seed = seed, wrist = true, gyroNoise = 0.02)
+            assertNotNull("wrist putt with roll $face", p); p!!
+            assertTrue(p.faceDeg.isNaN()); assertTrue(p.pathDeg.isNaN())
+            assertEquals("tempo", 2.0, p.tempo, 0.25)
+            assertEquals("backswing", 11.0, p.backDeg, 1.0)
+        }
+        // on the grip, a 25° face is not a putt
+        assertNull(simulate(100.0, 0.70, 0.35, 11.0, 25.0, seed = 60))
+        // NaN face is stored and read back
+        assertTrue(parsePutts(encodePutts(listOf(Putt(Double.NaN, 2.0, 1.0, 11.0, 700, 350, 9L))))[0].faceDeg.isNaN())
     }
 
     @Test fun stillWatchGivesNothing() {

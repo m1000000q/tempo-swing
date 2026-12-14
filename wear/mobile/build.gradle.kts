@@ -10,8 +10,8 @@ android {
         applicationId = "golf.tempo.swing"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.22"
+        versionCode = 25
+        versionName = "0.23"
     }
     signingConfigs {
         create("shared") {

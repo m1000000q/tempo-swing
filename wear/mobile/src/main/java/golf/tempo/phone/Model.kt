@@ -55,7 +55,10 @@ fun cause(sw: Swing, earlier: List<Swing>, min: Double, max: Double): String? {
  * Path + out-to-in / − in-to-out (right-hander), NaN when the watch's path is not calibrated.
  */
 data class Putt(val faceDeg: Double, val tempo: Double, val speed: Double, val backDeg: Double, val backMs: Int, val downMs: Int, val ts: Long,
-                val pathDeg: Double = Double.NaN, val fromM5: Boolean = false)
+                val pathDeg: Double = Double.NaN, val fromM5: Boolean = false) {
+    /** Measured with the watch on the wrist: tempo, backswing and speed only, no face (NaN). */
+    val wrist get() = faceDeg.isNaN()
+}
 
 fun parsePutts(s: String): List<Putt> = s.split(";").filter { it.isNotBlank() }.mapNotNull {
     val f = it.split(",")
