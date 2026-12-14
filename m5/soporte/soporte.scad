@@ -1,5 +1,9 @@
 // Soporte del M5StickC PLUS2 para la punta del grip del putter, estilo Garmin CT10.
-//  - Abajo: un tornillo de rosca gruesa que se enrosca en el agujero de la punta del grip.
+//  - Abajo: un tornillo que se enrosca en el agujerito de la tapa de la punta del grip (~2 mm) y
+//    entra en la varilla hueca. Dos opciones (metal = true/false):
+//      metal: un tornillo hexagonal M4 x 20 de ferretería, trabado en un hueco hexagonal de la placa
+//             (queda debajo del M5). Recomendado: firme y no se rompe.
+//      impreso: rosca gruesa impresa (frágil con un agujero tan chico; sirve para probar).
 //  - Arriba: una placa donde el M5 se atornilla acostado (horizontal) con sus dos agujeros M2 de
 //    atrás (plano oficial: 18 mm entre sí, a 8,5 mm del borde de abajo). Tornillos M2 x 6 mm.
 // Medidas en mm. Las de "Grip" son las que hay que medir; el resto sale del plano oficial del M5.
@@ -7,7 +11,8 @@
 
 /* [Grip: MEDIR] */
 grip_end_d   = 28;   // diámetro de la punta del grip (si es ovalada, el más chico)
-hole_d       = 3;    // diámetro del agujerito de la tapa de la punta (STL para 2, 3 y 4 mm)
+hole_d       = 2;    // diámetro del agujerito de la tapa de la punta (medido: 1,5–2 mm)
+metal        = true; // true: tornillo hexagonal M4 de metal; false: tornillo impreso
 hole_depth   = 15;   // abajo de la tapa la varilla es hueca: 12 mm de tornillo entran siempre
 
 /* [M5StickC PLUS2, del plano oficial] */
@@ -27,6 +32,11 @@ screw_len = min(12, hole_depth - 1);
 screw_core = hole_d + 0.4;      // núcleo apenas más grueso que el agujero: el filete corta la goma de la tapa
 screw_thread = 1.6;             // alto del filete
 screw_pitch = 2.5;
+
+/* [Tornillo de metal] */
+hex_flats = 7.0;      // cabeza hexagonal M4: 7 mm entre caras
+hex_h     = 3.0;      // alto de la cabeza (M4: 2,8)
+m4_clear  = 4.3;
 
 $fn = 64;
 
@@ -58,12 +68,17 @@ module plate() {
         }
         // agujeros de paso M2 (los tornillos entran desde abajo de la placa)
         for (x = [-screw_gap / 2, screw_gap / 2]) translate([x, hole_y, -1]) cylinder(d = m2_clear, h = 20);
+        // tornillo de metal: paso M4 y la cabeza hexagonal embutida desde arriba (no gira)
+        if (metal) {
+            translate([0, 0, -1]) cylinder(d = m4_clear, h = 20);
+            translate([0, 0, disc_h + plate_t - hex_h]) cylinder(d = hex_flats / cos(30) + 0.3, h = hex_h + 1, $fn = 6);
+        }
     }
 }
 
 union() {
     plate();
-    grip_screw();
+    if (!metal) grip_screw();
 }
 
 // para ver cómo queda: el M5 encima (no se imprime; descomentar)
