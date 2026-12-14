@@ -14,7 +14,7 @@
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.2";
+static const char* FW = "0.3";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -372,7 +372,7 @@ static void choose(int i) {
 static void drawHint() {
     canvas.fillRect(0, 119, 240, 16, DIM);
     canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
-    if (!lastReject.empty() && millis() - rejectAt < 2500 && !menuOpen) {
+    if (!lastReject.empty() && millis() - rejectAt < 6000 && !menuOpen) {
         canvas.setTextColor(AMBER); canvas.drawString(("No conto: " + lastReject).c_str(), 120, 127); return;
     }
     canvas.setTextColor(0xC618);
@@ -434,7 +434,7 @@ void loop() {
     std::deque<Item> got; std::deque<std::string> why, cmds;
     { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }
     for (auto& c : cmds) handleCommand(c);
-    for (auto& w : why) { lastReject = w; rejectAt = millis(); }
+    for (auto& w : why) { lastReject = w; rejectAt = millis(); if (calibrating < 0) M5.Speaker.tone(700, 120); }
     for (auto& it : got) {
         if (calibrating >= 0) {
             if (!std::isnan(it.p.pathRaw)) calibRaw.push_back(it.p.pathRaw);

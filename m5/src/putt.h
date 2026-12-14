@@ -110,6 +110,13 @@ public:
     static constexpr double PATH_WINDOW = 0.08;  // path: head direction averaged this long before impact
     static constexpr double TRACE_AFTER = 0.3;   // the trace goes on this long after impact
     static constexpr double TRACE_STEP = 0.01;   // trace points every 10 ms (keeps the message short)
+    /**
+     * After a movement too small to be a putt (settling the putter, a forward press, the mount
+     * wobbling), stay armed with the same address reference instead of asking for stillness again,
+     * if that reference is younger than this (s). Else the real stroke that follows right away was lost.
+     */
+    static constexpr double REARM_WINDOW = 4.0;
+    static constexpr double SMALL_BACK = 3.5;    // deg: less is not a putt
 
     bool leftHanded = false;
     double pathOffset = NAN;
@@ -119,7 +126,7 @@ public:
 
     State state = State::WAIT_STILL;
 
-    void reset() { state = State::WAIT_STILL; stillStart = -1; lastT = -1; hist.clear(); pre.clear(); raw.clear(); near.clear(); hasCross = false; }
+    void reset() { state = State::WAIT_STILL; stillStart = -1; refT = -1; lastT = -1; hist.clear(); pre.clear(); raw.clear(); near.clear(); hasCross = false; }
 
     void feedAccel(double ax, double ay, double az) { lastAcc = { ax, ay, az }; }
 
@@ -147,7 +154,7 @@ public:
                 if (t - stillStart >= STILL_TIME) {
                     bias = { gyrSum.x / stillN, gyrSum.y / stillN, gyrSum.z / stillN };
                     q0 = fromGravity({ accSum.x / stillN, accSum.y / stillN, accSum.z / stillN });
-                    q = q0;
+                    q = q0; refT = t;
                     if (state != State::ARMED) setState(State::ARMED);
                     if (t - stillStart > 1.0) stillStart = -1;  // sliding window: follows small adjustments
                 }
@@ -179,7 +186,7 @@ public:
             double th = swingAngle();
             if (th > thetaMax) { thetaMax = th; tTop = t; }
             if (thetaMax > rad(1.0) && th < thetaMax - rad(0.4)) { tStart = findStart(); near.clear(); hasCross = false; setState(State::DOWNSWING); }
-            else if (t - tStart > 3.0) abort();
+            else if (t - tStart > 3.0) { if (thetaMax >= rad(1.5)) onReject("subida de mas de 3 s", cross); abort(); }
             thetaPrev = th; facePrev = faceAngle(); sPrev = swingRate(w);
             break;
         }
@@ -202,7 +209,7 @@ public:
                     cross.backDeg = deg(thetaMax);
                     cross.backMs = (int)(back * 1000); cross.downMs = (int)(down * 1000);
                     hasCross = true;
-                } else if (t - tTop > 2.0) abort();
+                } else if (t - tTop > 2.0) { if (thetaMax >= rad(1.5)) onReject("no volvio al address", cross); abort(); }
                 else { thetaPrev = th; facePrev = face; sPrev = s; }
             }
             if (hasCross) {
@@ -245,7 +252,7 @@ public:
 
     /** Why this is not a putt, or nullptr if it is (same rules as the watch). */
     static const char* rejectReason(const Putt& p) {
-        if (p.backDeg < 3.5) return "subida muy corta";
+        if (p.backDeg < SMALL_BACK) return "subida muy corta";
         if (p.backMs < 350) return "subida muy rapida";
         if (p.downMs < 200) return "bajada muy rapida";
         if (p.backMs > 2500 || p.downMs > 1500) return "movimiento muy lento";
@@ -265,6 +272,7 @@ private:
     struct Near { double t, face, amag, vx, vy; };
     typedef std::array<float, 7> Raw;
 
+    double refT = -1;  // when the address reference q0 was taken
     double stillStart = -1; V accSum, gyrSum; int stillN = 0; V bias;
     Q q0, q; double lastT = -1, lastStillT = 0; V lastAcc { 0, 0, G };
     V u; double tStart = 0, tTop = 0, thetaMax = 0, thetaPrev = 0, facePrev = 0, sPrev = 0;
@@ -304,8 +312,13 @@ private:
         if (leftHanded) { p.faceDeg = -p.faceDeg; p.pathDeg = -p.pathDeg; }
         hasCross = false;
         stillStart = -1;
-        setState(State::WAIT_STILL);
         const char* why = rejectReason(p);
+        if (why && p.backDeg < SMALL_BACK && refT >= 0 && lastT - refT < REARM_WINDOW) {
+            // a small movement that came back to address: still armed, same reference, nothing to report
+            hist.clear(); lastStillT = lastT; setState(State::ARMED);
+            return;
+        }
+        setState(State::WAIT_STILL);
         if (!why) onPutt(p); else if (p.backDeg >= 1.5) onReject(why, p);
     }
 
