@@ -1,0 +1,411 @@
+// Golf putt sensor on an M5StickC PLUS2 strapped to the putter grip.
+//
+// The MPU6886 is read at 400 Hz by its own task; putt.h (the watch's detector, ported) finds each
+// putt. The screen shows face, path and tempo; every putt is stored in flash with its head trace
+// and sent over Bluetooth LE (Nordic UART service) to the phone app, which can also ask for the
+// stored ones. Buttons: M5 (front) pause / resume, hold it to calibrate the path; side button
+// changes the view (numbers / trace), hold it to switch off.
+#include <M5Unified.h>
+#include <NimBLEDevice.h>
+#include <LittleFS.h>
+#include <Preferences.h>
+#include <esp_timer.h>
+#include <mutex>
+#include "putt.h"
+
+static const char* FW = "0.1";
+
+// ---------- IMU (MPU6886 on the internal I2C bus) ----------
+static const uint8_t MPU = 0x68;
+static const uint32_t I2C_HZ = 400000;
+static const double ACC_SCALE = 9.80665 / 4096.0;          // ±8 g
+static const double GYR_SCALE = (M_PI / 180.0) / 65.5;      // ±500 °/s
+static const int RATE_HZ = 400;
+
+static void imuSetup() {
+    auto& i2c = M5.In_I2C;
+    i2c.writeRegister8(MPU, 0x6B, 0x01, I2C_HZ);  // wake, PLL clock
+    delay(20);
+    i2c.writeRegister8(MPU, 0x19, 0x00, I2C_HZ);  // sample rate 1 kHz
+    i2c.writeRegister8(MPU, 0x1A, 0x01, I2C_HZ);  // gyro low-pass 176 Hz
+    i2c.writeRegister8(MPU, 0x1B, 0x08, I2C_HZ);  // gyro ±500 °/s
+    i2c.writeRegister8(MPU, 0x1C, 0x10, I2C_HZ);  // accel ±8 g
+    i2c.writeRegister8(MPU, 0x1D, 0x01, I2C_HZ);  // accel low-pass 218 Hz (keeps the ball's shock)
+    i2c.writeRegister8(MPU, 0x23, 0x00, I2C_HZ);  // no FIFO
+}
+
+static std::mutex i2cMtx;  // the IMU task and the clock (RTC) share the bus
+
+static bool imuRead(double a[3], double g[3]) {
+    uint8_t b[14];
+    std::lock_guard<std::mutex> l(i2cMtx);
+    if (!M5.In_I2C.readRegister(MPU, 0x3B, b, 14, I2C_HZ)) return false;
+    auto s16 = [&](int i) { return (int16_t)((b[i] << 8) | b[i + 1]); };
+    for (int k = 0; k < 3; k++) { a[k] = s16(2 * k) * ACC_SCALE; g[k] = s16(8 + 2 * k) * GYR_SCALE; }
+    return true;
+}
+
+// ---------- state shared between the sensor task and the UI loop ----------
+struct Item { putt::Putt p; std::string line; };
+static std::mutex mtx;
+static std::deque<Item> outbox;          // putts to store, show and send
+static std::deque<std::string> rejects;  // reasons, for the screen
+static volatile putt::State detState = putt::State::WAIT_STILL;
+static volatile bool paused = false;
+static volatile bool wantReset = false;
+static putt::Detector det;
+static double gyrOffset[3] = { 0, 0, 0 };
+static Preferences prefs;
+
+// clock: epoch ms = bootEpoch + millis(); from the RTC, set by the phone
+static int64_t bootEpoch = 0;
+static int64_t nowMs() { return bootEpoch + (int64_t)millis(); }
+
+static int64_t daysFromCivil(int y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int64_t)doe - 719468;
+}
+
+static void clockFromRtc() {
+    auto dt = M5.Rtc.getDateTime();
+    if (dt.date.year < 2024) return;
+    int64_t s = daysFromCivil(dt.date.year, dt.date.month, dt.date.date) * 86400LL + dt.time.hours * 3600 + dt.time.minutes * 60 + dt.time.seconds;
+    bootEpoch = s * 1000 - (int64_t)millis();
+}
+
+static void clockSet(int64_t epochMs) {
+    bootEpoch = epochMs - (int64_t)millis();
+    time_t s = (time_t)(epochMs / 1000);
+    struct tm t; gmtime_r(&s, &t);
+    std::lock_guard<std::mutex> l(i2cMtx);
+    M5.Rtc.setDateTime(&t);
+}
+
+// ---------- sensor task ----------
+static TaskHandle_t sensorTask = nullptr;
+static void IRAM_ATTR onTick(void*) {
+    BaseType_t woke = pdFALSE;
+    vTaskNotifyGiveFromISR(sensorTask, &woke);
+    if (woke) portYIELD_FROM_ISR();
+}
+
+static void sensorLoop(void*) {
+    bool pendingTrace = false; double traceAt = 0; putt::Putt pending;
+    det.onState = [](putt::State s) { detState = s; };
+    det.onPutt = [&](const putt::Putt& p) {
+        pending = p; pending.ts = nowMs(); pendingTrace = true; traceAt = esp_timer_get_time() / 1e6 + putt::Detector::TRACE_AFTER + 0.05;
+    };
+    det.onReject = [](const char* why, const putt::Putt&) { std::lock_guard<std::mutex> l(mtx); rejects.push_back(why); };
+    double a[3], g[3];
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (wantReset) { det.reset(); pendingTrace = false; wantReset = false; }
+        if (paused) continue;
+        if (!imuRead(a, g)) continue;
+        double t = esp_timer_get_time() / 1e6;
+        det.feedAccel(a[0], a[1], a[2]);
+        det.feedGyro(t, g[0] - gyrOffset[0], g[1] - gyrOffset[1], g[2] - gyrOffset[2]);
+        if (pendingTrace && t >= traceAt) {
+            pendingTrace = false;
+            putt::Trace tr;
+            std::string line = "PUTT " + putt::encode(pending) + "#" + (det.trace(tr) ? tr.encode() : std::string());
+            std::lock_guard<std::mutex> l(mtx);
+            outbox.push_back({ pending, line });
+        }
+    }
+}
+
+/** Zero-rate offset of this gyro (the MPU6886 can be several °/s off): measured lying still at boot. */
+static void gyroOffsetAtBoot() {
+    gyrOffset[0] = prefs.getDouble("g0", 0); gyrOffset[1] = prefs.getDouble("g1", 0); gyrOffset[2] = prefs.getDouble("g2", 0);
+    double s[3] = { 0, 0, 0 }, s2[3] = { 0, 0, 0 }, a[3], g[3]; int n = 0;
+    for (int i = 0; i < 200; i++) {
+        if (imuRead(a, g)) { for (int k = 0; k < 3; k++) { s[k] += g[k]; s2[k] += g[k] * g[k]; } n++; }
+        delay(5);
+    }
+    if (n < 150) return;
+    for (int k = 0; k < 3; k++) { double m = s[k] / n, sd = sqrt(std::max(0.0, s2[k] / n - m * m)); if (sd > 0.01) return; }  // moving: keep the saved one
+    for (int k = 0; k < 3; k++) gyrOffset[k] = s[k] / n;
+    prefs.putDouble("g0", gyrOffset[0]); prefs.putDouble("g1", gyrOffset[1]); prefs.putDouble("g2", gyrOffset[2]);
+}
+
+// ---------- storage: one line per putt in /putts.txt ----------
+static const char* STORE = "/putts.txt";
+static void storeLine(const std::string& line) {
+    File f = LittleFS.open(STORE, FILE_APPEND);
+    if (!f) return;
+    f.print(line.c_str()); f.print('\n');
+    size_t sz = f.size(); f.close();
+    if (sz > 1500000) { LittleFS.remove("/putts.old"); LittleFS.rename(STORE, "/putts.old"); }
+}
+
+// ---------- Bluetooth LE: Nordic UART service, text lines ----------
+static NimBLEUUID SVC("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
+static NimBLEUUID RX_UUID("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");   // phone → stick
+static NimBLEUUID TX_UUID("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");   // stick → phone
+static NimBLECharacteristic* txChar = nullptr;
+static volatile bool connected = false;
+static std::string rxBuf;
+static std::deque<std::string> commands;
+static volatile uint16_t mtu = 23;
+
+static void sendLine(const std::string& s) {
+    if (!connected || !txChar) return;
+    std::string m = s + "\n";
+    size_t chunk = std::max<int>(20, (int)mtu - 3);
+    for (size_t i = 0; i < m.size() && connected; i += chunk) {
+        txChar->setValue((const uint8_t*)m.data() + i, std::min(chunk, m.size() - i));
+        txChar->notify();
+        delay(6);  // let the stack keep up
+    }
+}
+
+class ServerCb : public NimBLEServerCallbacks {
+    void onConnect(NimBLEServer*, ble_gap_conn_desc*) override { connected = true; }
+    void onDisconnect(NimBLEServer*) override { connected = false; mtu = 23; NimBLEDevice::startAdvertising(); }
+    void onMTUChange(uint16_t m, ble_gap_conn_desc*) override { mtu = m; }
+};
+class RxCb : public NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* c) override {
+        std::lock_guard<std::mutex> l(mtx);
+        rxBuf += c->getValue();
+        size_t nl;
+        while ((nl = rxBuf.find('\n')) != std::string::npos) { commands.push_back(rxBuf.substr(0, nl)); rxBuf.erase(0, nl + 1); }
+    }
+};
+
+static void bleSetup() {
+    NimBLEDevice::init("Golf Putt M5");
+    NimBLEDevice::setMTU(247);
+    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+    NimBLEServer* srv = NimBLEDevice::createServer();
+    srv->setCallbacks(new ServerCb());
+    NimBLEService* svc = srv->createService(SVC);
+    txChar = svc->createCharacteristic(TX_UUID, NIMBLE_PROPERTY::NOTIFY);
+    svc->createCharacteristic(RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR)->setCallbacks(new RxCb());
+    svc->start();
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    adv->addServiceUUID(SVC);
+    adv->setScanResponse(true);
+    adv->start();
+}
+
+// ---------- calibration of the path (5 straight putts) ----------
+static const int CALIB_PUTTS = 5;
+static const double CALIB_MAX_SPREAD = 4.0;
+static int calibrating = -1;  // -1: no; else putts taken
+static std::vector<double> calibRaw;
+static std::string calibMsg;
+
+static std::string info() {
+    char b[96];
+    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
+             std::isnan(det.pathOffset) ? "no" : "si");
+    return b;
+}
+
+static void handleCommand(const std::string& c) {
+    if (c.rfind("TIME ", 0) == 0) clockSet(atoll(c.c_str() + 5));
+    else if (c.rfind("LEFTY ", 0) == 0) { det.leftHanded = c.size() > 6 && c[6] == '1'; prefs.putBool("lefty", det.leftHanded); sendLine(info()); }
+    else if (c.rfind("SYNC ", 0) == 0) {
+        long long after = atoll(c.c_str() + 5);
+        sendLine(info());
+        for (const char* path : { "/putts.old", STORE }) {
+            File f = LittleFS.open(path, FILE_READ);
+            if (!f) continue;
+            while (f.available() && connected) {
+                String l = f.readStringUntil('\n');
+                // "PUTT face,tempo,speed,back,backMs,downMs,ts,..." : the 7th field is the time
+                int comma = 0, i = 5;
+                while (comma < 6 && i < (int)l.length()) if (l[i++] == ',') comma++;
+                if (atoll(l.c_str() + i) > after) sendLine(l.c_str());
+            }
+            f.close();
+        }
+        sendLine("END");
+    } else if (c == "INFO") sendLine(info());
+}
+
+// ---------- screen (240 x 135, landscape) ----------
+static M5Canvas canvas(&M5.Display);
+static const uint16_t BG = 0x0000, C_WHITE = 0xFFFF, GREY = 0x8410, C_GREEN = 0x2E8B, AMBER = 0xFD20, C_RED = 0xF8A2, C_BLUE = 0x3D5F, DIM = 0x2104;
+static bool haveLast = false; static putt::Putt last; static putt::Trace lastTrace; static int count = 0;
+static int view = 0;  // 0 numbers, 1 trace
+static std::string lastReject; static uint32_t rejectAt = 0;
+
+static uint16_t valueColour(double f) { f = fabs(f); return f <= 1.0 ? C_GREEN : f <= 2.5 ? AMBER : C_RED; }
+static const char* faceWord(double f) { return fabs(f) < 0.5 ? "recta" : f > 0 ? "cerrada" : "abierta"; }
+static const char* pathWord(double p) { return fabs(p) < 0.5 ? "recto" : p > 0 ? "fuera-dentro" : "dentro-fuera"; }
+
+static void parseTrace(const std::string& line, putt::Trace& tr) {
+    tr = putt::Trace();
+    size_t h = line.find('#'); if (h == std::string::npos) return;
+    std::string s = line.substr(h + 1);
+    size_t p1 = s.find('|'); if (p1 == std::string::npos) return;
+    size_t p2 = s.find('|', p1 + 1); if (p2 == std::string::npos) return;
+    tr.top = atoi(s.c_str()); tr.impact = atoi(s.c_str() + p1 + 1);
+    char* q = (char*)s.c_str() + p2 + 1;
+    while (*q && *q != '|') {
+        float a = strtof(q, &q); if (*q == ',') q++;
+        float sd = strtof(q, &q); if (*q == ';') q++;
+        tr.along.push_back(a / 1000); tr.side.push_back(sd / 1000);
+    }
+    tr.leftHanded = det.leftHanded;
+}
+
+static void drawStatus() {
+    canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2);
+    const char* st; uint16_t col;
+    if (paused) { st = "Pausa (boton M5)"; col = GREY; }
+    else if (calibrating >= 0) { st = "Calibrando path"; col = C_BLUE; }
+    else switch (detState) {
+        case putt::State::ARMED: st = "Listo"; col = C_GREEN; break;
+        case putt::State::BACKSWING: case putt::State::DOWNSWING: st = "Golpe..."; col = AMBER; break;
+        default: st = "Quieta en el address"; col = GREY;
+    }
+    canvas.fillCircle(8, 9, 4, col);
+    canvas.setTextColor(col); canvas.drawString(st, 17, 1);
+    char b[24]; snprintf(b, sizeof b, "%s %d%%", connected ? "BT" : "", (int)M5.Power.getBatteryLevel());
+    canvas.setTextDatum(top_right); canvas.setTextColor(connected ? C_BLUE : GREY); canvas.drawString(b, 238, 1);
+}
+
+static void drawNumbers() {
+    char b[48];
+    canvas.setTextDatum(middle_center);
+    if (calibrating >= 0) {
+        canvas.setTextColor(C_WHITE); canvas.setFont(&fonts::FreeSansBold18pt7b);
+        snprintf(b, sizeof b, "%d / %d", calibrating, CALIB_PUTTS); canvas.drawString(b, 120, 58);
+        canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
+        canvas.drawString("putts rectos siguiendo una linea", 120, 92);
+        if (!calibMsg.empty()) { canvas.setTextColor(AMBER); canvas.drawString(calibMsg.c_str(), 120, 112); }
+        return;
+    }
+    if (!haveLast) {
+        canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
+        canvas.drawString("Quedate quieta en el address", 120, 52);
+        canvas.drawString("y patea cuando diga Listo", 120, 72);
+        if (!calibMsg.empty()) { canvas.setTextColor(C_GREEN); canvas.drawString(calibMsg.c_str(), 120, 102); }
+        return;
+    }
+    // face (left) and path (right)
+    canvas.setTextDatum(top_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
+    canvas.drawString("CARA", 62, 22); canvas.drawString("PATH", 180, 22);
+    canvas.setFont(&fonts::FreeSansBold18pt7b);
+    snprintf(b, sizeof b, "%+.1f", last.faceDeg); canvas.setTextColor(valueColour(last.faceDeg)); canvas.drawString(b, 62, 40);
+    if (std::isnan(last.pathDeg)) { canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY); canvas.drawString("sin calibrar", 180, 46); canvas.drawString("(mantene M5)", 180, 62); }
+    else { snprintf(b, sizeof b, "%+.1f", last.pathDeg); canvas.setTextColor(valueColour(last.pathDeg)); canvas.drawString(b, 180, 40); }
+    canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
+    canvas.drawString(faceWord(last.faceDeg), 62, 78);
+    if (!std::isnan(last.pathDeg)) canvas.drawString(pathWord(last.pathDeg), 180, 78);
+    canvas.drawFastVLine(120, 26, 70, DIM);
+    snprintf(b, sizeof b, "Tempo %.1f:1   %.0f grados   %.1f m/s", last.tempo, last.backDeg, last.speed);
+    canvas.setTextColor(C_WHITE); canvas.drawString(b, 120, 99);
+    snprintf(b, sizeof b, count == 1 ? "1 putt" : "%d putts", count);
+    canvas.setTextColor(GREY); canvas.drawString(b, 120, 117);
+}
+
+/** The head seen from above as the golfer sees it: target to the left for a right-hander. */
+static void drawTrace() {
+    if (!haveLast || lastTrace.along.size() < 2) {
+        canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY); canvas.drawString("Sin recorrido", 120, 70); return;
+    }
+    const float x0 = 120, y0 = 72, sx = 300, sy = 600;  // px per m: 30 cm = 90 px; side zoomed ×2
+    int dir = det.leftHanded ? 1 : -1;
+    for (int cm = -30; cm <= 30; cm += 10) canvas.drawFastVLine(x0 + dir * cm / 100.0f * sx, 26, 90, cm == 0 ? 0x4208 : DIM);
+    canvas.drawFastHLine(10, y0, 220, DIM);
+    uint16_t through = std::isnan(last.pathDeg) ? C_WHITE : valueColour(last.pathDeg);
+    for (size_t i = 1; i < lastTrace.along.size(); i++) {
+        float xa = x0 + dir * lastTrace.along[i - 1] * sx, ya = y0 + lastTrace.side[i - 1] * sy;
+        float xb = x0 + dir * lastTrace.along[i] * sx, yb = y0 + lastTrace.side[i] * sy;
+        uint16_t col = (int)i <= lastTrace.top ? GREY : through;
+        canvas.drawLine(xa, ya, xb, yb, col); canvas.drawLine(xa, ya + 1, xb, yb + 1, col);
+    }
+    if (lastTrace.impact >= 0 && lastTrace.impact < (int)lastTrace.along.size())
+        canvas.fillCircle(x0 + dir * lastTrace.along[lastTrace.impact] * sx, y0 + lastTrace.side[lastTrace.impact] * sy, 3, C_WHITE);
+    canvas.setTextDatum(bottom_left); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
+    canvas.drawString(det.leftHanded ? "objetivo ->" : "<- objetivo", det.leftHanded ? 155 : 6, 134);
+}
+
+static void draw() {
+    canvas.fillSprite(BG);
+    drawStatus();
+    if (view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
+    if (!lastReject.empty() && millis() - rejectAt < 2500) {
+        canvas.fillRect(0, 117, 240, 18, DIM);
+        canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(AMBER);
+        canvas.drawString(("No conto: " + lastReject).c_str(), 120, 126);
+    }
+    canvas.pushSprite(0, 0);
+}
+
+// ---------- setup / loop ----------
+void setup() {
+    auto cfg = M5.config();
+    M5.begin(cfg);
+    M5.Display.setRotation(1);
+    M5.Display.setBrightness(110);
+    canvas.setColorDepth(16);
+    canvas.createSprite(240, 135);
+    canvas.fillSprite(BG); canvas.setTextColor(C_WHITE); canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
+    canvas.drawString("Golf Putt", 120, 50); canvas.setTextColor(GREY); canvas.drawString("dejalo quieto un segundo...", 120, 75);
+    canvas.pushSprite(0, 0);
+    prefs.begin("putt", false);
+    imuSetup();
+    gyroOffsetAtBoot();
+    det.leftHanded = prefs.getBool("lefty", false);
+    det.pathOffset = prefs.getDouble("pathOff", NAN);
+    clockFromRtc();
+    LittleFS.begin(true);
+    bleSetup();
+    xTaskCreatePinnedToCore(sensorLoop, "imu", 12288, nullptr, 5, &sensorTask, 1);
+    esp_timer_create_args_t ta = {}; ta.callback = onTick; ta.name = "imu";
+    esp_timer_handle_t tm; esp_timer_create(&ta, &tm); esp_timer_start_periodic(tm, 1000000 / RATE_HZ);
+}
+
+void loop() {
+    M5.update();
+    if (M5.BtnA.wasHold()) {
+        calibrating = 0; calibRaw.clear(); calibMsg.clear(); paused = false; wantReset = true; view = 0;
+        M5.Display.setBrightness(110); M5.Speaker.tone(3000, 60);
+    } else if (M5.BtnA.wasClicked()) {
+        if (calibrating >= 0) { calibrating = -1; calibMsg = "Calibracion cancelada"; }
+        else { paused = !paused; wantReset = true; M5.Display.setBrightness(paused ? 30 : 110); }
+    }
+    if (M5.BtnB.wasHold()) { M5.Display.fillScreen(BG); M5.Power.powerOff(); }
+    else if (M5.BtnB.wasClicked()) view = 1 - view;
+
+    std::deque<Item> got; std::deque<std::string> why, cmds;
+    { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }
+    for (auto& c : cmds) handleCommand(c);
+    for (auto& w : why) { lastReject = w; rejectAt = millis(); }
+    for (auto& it : got) {
+        if (calibrating >= 0) {
+            if (!std::isnan(it.p.pathRaw)) calibRaw.push_back(it.p.pathRaw);
+            calibrating = (int)calibRaw.size();
+            M5.Speaker.tone(2500, 40);
+            if (calibrating >= CALIB_PUTTS) {
+                double mean, sd; putt::pathCalibration(calibRaw, mean, sd);
+                char b[48];
+                if (sd <= CALIB_MAX_SPREAD) {
+                    det.pathOffset = mean; prefs.putDouble("pathOff", mean);
+                    snprintf(b, sizeof b, "Path calibrado (+-%.1f)", sd); calibMsg = b; calibrating = -1;
+                    M5.Speaker.tone(3500, 150);
+                } else {
+                    snprintf(b, sizeof b, "Muy disperso (+-%.1f): otra vez", sd); calibMsg = b;
+                    calibRaw.clear(); calibrating = 0;
+                }
+            }
+            continue;
+        }
+        count++; last = it.p; haveLast = true; parseTrace(it.line, lastTrace);
+        storeLine(it.line);
+        sendLine(it.line);
+    }
+    static uint32_t lastDraw = 0;
+    if (millis() - lastDraw > 66) { lastDraw = millis(); draw(); }
+    delay(5);
+}
