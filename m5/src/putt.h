@@ -116,7 +116,8 @@ public:
      * if that reference is younger than this (s). Else the real stroke that follows right away was lost.
      */
     static constexpr double REARM_WINDOW = 4.0;
-    static constexpr double SMALL_BACK = 3.5;    // deg: less is not a putt
+    static constexpr double SMALL_BACK = 3.5;
+    static constexpr double HIST_ARMED = 1.5;    // s of orientation kept while armed, before the stroke    // deg: less is not a putt
 
     bool leftHanded = false;
     double pathOffset = NAN;
@@ -127,6 +128,8 @@ public:
     State state = State::WAIT_STILL;
 
     void reset() { state = State::WAIT_STILL; stillStart = -1; refT = -1; lastT = -1; hist.clear(); pre.clear(); raw.clear(); near.clear(); hasCross = false; }
+
+    size_t histSize() const { return hist.size(); }
 
     void feedAccel(double ax, double ay, double az) { lastAcc = { ax, ay, az }; }
 
@@ -167,6 +170,9 @@ public:
                 if (state == State::ARMED) {
                     if (hist.empty()) hist.push_back({ lastStillT, q });
                     q = integrate(q, w, dt); hist.push_back({ t, q });
+                    // armed but not quite still (hands, a loose mount): keep only the last moments, or the
+                    // history grows until memory runs out and the stick restarts (fw 0.1-0.3)
+                    while (hist.size() > 2 && t - hist.front().t > HIST_ARMED) hist.pop_front();
                     if (wMag > TRIGGER) {
                         V ww = rotate(q, w);
                         double h = std::hypot(ww.x, ww.y);
@@ -267,7 +273,12 @@ public:
     double liveFaceDeg() const { return state == State::ARMED || state == State::BACKSWING || state == State::DOWNSWING ? deg(faceAngle()) * (leftHanded ? -1 : 1) : 0; }
 
 private:
-    struct TQ { double t; Q q; };
+    /** Orientation history, floats to save RAM (the M5 has ~100 KB free with the screen and Bluetooth). */
+    struct TQ {
+        double t; float w, x, y, z;
+        TQ(double t_, const Q& q_) : t(t_), w((float)q_.w), x((float)q_.x), y((float)q_.y), z((float)q_.z) {}
+        Q q() const { Q r; r.w = w; r.x = x; r.y = y; r.z = z; return r; }
+    };
     struct TW { double t; V w; };
     struct Near { double t, face, amag, vx, vy; };
     typedef std::array<float, 7> Raw;
@@ -279,7 +290,7 @@ private:
     std::deque<Near> near;
     bool hasLast = false; Q lastQ0; V lastBias; double lastStart = 0, lastTop = 0, lastImpact = 0, lastDir = 0; bool lastLefty = false;
     bool hasCross = false; Putt cross; double tCross = 0;
-    std::vector<TQ> hist; std::deque<TW> pre;
+    std::deque<TQ> hist; std::deque<TW> pre;
     // raw samples as floats, time relative to the first one (float seconds stay precise for hours)
     std::deque<Raw> raw; double rawBase = -1;
     double t0raw() { if (rawBase < 0) rawBase = lastT; return rawBase; }
@@ -337,7 +348,7 @@ private:
         for (int i = (int)hist.size() - 1; i >= 0; i--) {
             const TQ& h = hist[i];
             if (h.t > tTop) continue;
-            double th = twist(mul(h.q, cq0), u);
+            double th = twist(mul(h.q(), cq0), u);
             if (th < thr) {
                 if (tPrev < 0) return h.t;
                 return h.t + (thr - th) / (thPrev - th) * (tPrev - h.t);

@@ -14,7 +14,7 @@
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.3";
+static const char* FW = "0.4";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -200,10 +200,21 @@ static int calibrating = -1;  // -1: no; else putts taken
 static std::vector<double> calibRaw;
 static std::string calibMsg;
 
+/** Why the stick last started: shown for a while if it was not a normal power-on (a crash, low battery). */
+static const char* bootWhy = nullptr;
+static const char* resetName(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_PANIC: return "error";
+        case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "trabado";
+        case ESP_RST_BROWNOUT: return "bateria baja";
+        default: return nullptr;
+    }
+}
+
 static std::string info() {
-    char b[96];
-    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
-             std::isnan(det.pathOffset) ? "no" : "si");
+    char b[128];
+    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s heap=%u reset=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
+             std::isnan(det.pathOffset) ? "no" : "si", (unsigned)ESP.getFreeHeap(), bootWhy ? bootWhy : "ok");
     return b;
 }
 
@@ -372,6 +383,9 @@ static void choose(int i) {
 static void drawHint() {
     canvas.fillRect(0, 119, 240, 16, DIM);
     canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
+    if (bootWhy && millis() < 20000 && !menuOpen) {
+        canvas.setTextColor(AMBER); canvas.drawString((std::string("Se reinicio (") + bootWhy + ")").c_str(), 120, 127); return;
+    }
     if (!lastReject.empty() && millis() - rejectAt < 6000 && !menuOpen) {
         canvas.setTextColor(AMBER); canvas.drawString(("No conto: " + lastReject).c_str(), 120, 127); return;
     }
@@ -395,6 +409,7 @@ static void draw() {
 
 // ---------- setup / loop ----------
 void setup() {
+    bootWhy = resetName(esp_reset_reason());
     auto cfg = M5.config();
     M5.begin(cfg);
     M5.Display.setRotation(1);
