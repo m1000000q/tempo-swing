@@ -293,7 +293,7 @@ static void drawNumbers() {
     canvas.setTextDatum(middle_center);
     if (paused) {
         canvas.setFont(&fonts::FreeSansBold18pt7b); canvas.setTextColor(GREY); canvas.drawString("En pausa", 120, 55);
-        canvas.setFont(&fonts::Font2); canvas.drawString("no mide ni suena", 120, 88);
+        canvas.setFont(&fonts::Font2); canvas.drawString("2 toques en M5 para seguir", 120, 88);
         return;
     }
     if (calibDoneAt && millis() - calibDoneAt < 5000) {   // the result of the calibration, big
@@ -359,15 +359,16 @@ static void drawTrace() {
 }
 
 // ---------- menu (side button moves, M5 chooses) ----------
-enum MenuItem { M_BACK, M_PAUSE, M_CALIB, M_HAND, M_SOUND, M_NEW, M_OFF, M_COUNT };
+enum MenuItem { M_BACK, M_PAUSE, M_VIEW, M_CALIB, M_HAND, M_SOUND, M_NEW, M_OFF, M_COUNT };
 static bool menuOpen = false; static int menuSel = 0; static uint32_t menuAt = 0;
 
 static std::string menuLabel(int i) {
     switch (i) {
         case M_BACK: return "Volver";
         case M_PAUSE: return paused ? "Seguir midiendo" : "Pausar";
+        case M_VIEW: return view == 0 ? "Ver recorrido" : "Ver numeros";
         case M_SOUND: return sound ? "Sonido: si" : "Sonido: no";
-        case M_CALIB: return std::isnan(det.pathOffset) ? "Calibrar path (sin calibrar)" : "Recalibrar path (ya calibrado)";
+        case M_CALIB: return calibrating >= 0 ? "Cancelar calibracion" : std::isnan(det.pathOffset) ? "Calibrar path (sin calibrar)" : "Recalibrar path (ya calibrado)";
         case M_HAND: return det.leftHanded ? "Golfista: zurda" : "Golfista: diestra";
         case M_NEW: return "Nueva sesion (contador a 0)";
         default: return "Apagar";
@@ -397,7 +398,11 @@ static void choose(int i) {
     switch (i) {
         case M_PAUSE: paused = !paused; if (!paused) wantReset = true; break;
         case M_SOUND: sound = !sound; prefs.putBool("sound", sound); menuOpen = true; menuAt = millis(); break;
-        case M_CALIB: paused = false; startCalibration(); break;
+        case M_VIEW: view = 1 - view; break;
+        case M_CALIB:
+            if (calibrating >= 0) { calibrating = -1; calibMsg = "calibracion cancelada"; calibOk = false; calibDoneAt = millis(); }
+            else { paused = false; startCalibration(); }
+            break;
         case M_HAND: det.leftHanded = !det.leftHanded; prefs.putBool("lefty", det.leftHanded); menuOpen = true; menuAt = millis(); break;
         case M_NEW: count = 0; haveLast = false; calibMsg.clear(); break;
         case M_OFF: M5.Display.fillScreen(BG); delay(100); M5.Power.powerOff(); break;
@@ -417,9 +422,9 @@ static void drawHint() {
     }
     canvas.setTextColor(0xC618);
     const char* h = menuOpen ? "Lado: bajar     M5: elegir"
-        : paused ? "M5: seguir midiendo     Lado: menu"
-        : calibrating >= 0 ? "M5: cancelar calibracion"
-        : view == 0 ? "M5: recorrido     Lado: menu" : "M5: numeros     Lado: menu";
+        : paused ? "M5 2 toques: seguir   Lado: menu"
+        : calibrating >= 0 ? "M5 1: pausa  2: seguir  Lado: menu"
+        : "M5 1: pausa  2: de nuevo  Lado: menu";
     canvas.drawString(h, 120, 127);
 }
 
@@ -468,11 +473,16 @@ void loop() {
         if (menuOpen) menuSel = (menuSel + 1) % M_COUNT; else { menuOpen = true; menuSel = 0; }
         menuAt = millis();
     }
-    if (M5.BtnA.wasPressed()) {
-        if (menuOpen) choose(menuSel);
-        else if (paused) { paused = false; wantReset = true; }
-        else if (calibrating >= 0) { calibrating = -1; calibMsg = "calibracion cancelada"; calibOk = false; calibDoneAt = millis(); }
-        else view = 1 - view;
+    // front button: in the menu it chooses at once; otherwise one tap pauses, two taps start measuring again
+    static bool swallow = false;   // the press that chose in the menu is not also a tap
+    if (M5.BtnA.wasPressed() && menuOpen) { choose(menuSel); swallow = true; }
+    if (M5.BtnA.wasSingleClicked() || M5.BtnA.wasDoubleClicked()) {
+        bool twice = M5.BtnA.wasDoubleClicked();
+        if (swallow) swallow = false;
+        else if (!menuOpen) {
+            if (twice) { paused = false; wantReset = true; beep(2000, 40); delay(60); beep(2600, 40); }
+            else if (!paused) { paused = true; beep(1200, 80); }
+        }
     }
 
     std::deque<Item> got; std::deque<std::string> why, cmds;
