@@ -5,7 +5,8 @@
 //             (queda debajo del M5). Recomendado: firme y no se rompe.
 //      impreso: rosca gruesa impresa (frágil con un agujero tan chico; sirve para probar).
 //  - Arriba: una placa donde el M5 se atornilla acostado (horizontal) con sus dos agujeros M2 de
-//    atrás (plano oficial: 18 mm entre sí, a 8,5 mm del borde de abajo). Tornillos M2 x 6 mm.
+//    atrás (los dos sin tornillo, arriba del conector; medidos en foto: ~16 mm entre sí, a ~8,5 mm
+//    del borde de abajo). Los agujeros de la placa son ranuras: sirven de 14 a 18 mm. Tornillos M2 x 6 mm.
 // Medidas en mm. Las de "Grip" son las que hay que medir; el resto sale del plano oficial del M5.
 // Para cambiar una medida: abrir este archivo en OpenSCAD (gratis), cambiar el número, F6, Exportar STL.
 
@@ -19,7 +20,8 @@ hole_depth   = 15;   // abajo de la tapa la varilla es hueca: 12 mm de tornillo 
 m5_l = 48;           // largo
 m5_w = 24;           // ancho
 m5_r = 3;            // radio de las esquinas
-screw_gap = 18;      // distancia entre los dos agujeros M2
+screw_gap = 16;      // distancia entre los dos agujeros M2 (medida en foto)
+slot_play = 1.0;     // juego de las ranuras hacia cada lado (16 ± 2 mm entre agujeros)
 screw_from_end = 8.5;// de los agujeros al borde de abajo del M5
 
 /* [Pieza] */
@@ -62,12 +64,14 @@ module plate() {
             cylinder(d = min(grip_end_d, m5_w), h = disc_h + 0.01);              // apoya en la punta del grip
             // separadores bajo los agujeros M2, y dos apoyos en la otra punta para que no se balancee
             for (x = [-screw_gap / 2, screw_gap / 2]) {
-                translate([x, hole_y, disc_h + plate_t]) cylinder(d = boss_d, h = boss_h);
+                hull() for (dx = [-slot_play, slot_play])
+                    translate([x + dx, hole_y, disc_h + plate_t]) cylinder(d = boss_d, h = boss_h);
                 translate([x, m5_l / 2 - 5, disc_h + plate_t]) cylinder(d = boss_d, h = boss_h);
             }
         }
         // agujeros de paso M2 (los tornillos entran desde abajo de la placa)
-        for (x = [-screw_gap / 2, screw_gap / 2]) translate([x, hole_y, -1]) cylinder(d = m2_clear, h = 20);
+        for (x = [-screw_gap / 2, screw_gap / 2]) hull() for (dx = [-slot_play, slot_play])
+            translate([x + dx, hole_y, -1]) cylinder(d = m2_clear, h = 20);
         // tornillo de metal: paso M4 y la cabeza hexagonal embutida desde arriba (no gira)
         if (metal) {
             translate([0, 0, -1]) cylinder(d = m4_clear, h = 20);
