@@ -14,7 +14,7 @@
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.5";
+static const char* FW = "0.6";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -53,6 +53,10 @@ static std::deque<Item> outbox;          // putts to store, show and send
 static std::deque<std::string> rejects;  // reasons, for the screen
 static volatile putt::State detState = putt::State::WAIT_STILL;
 static volatile bool wantReset = false;
+/** Paused from the menu: the sensor is not read for putts and nothing beeps. */
+static volatile bool paused = false;
+static bool sound = true;
+static void beep(int hz, int ms) { if (sound) M5.Speaker.tone(hz, ms); }
 static putt::Detector det;
 static double gyrOffset[3] = { 0, 0, 0 };
 static Preferences prefs;
@@ -104,6 +108,7 @@ static void sensorLoop(void*) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         if (wantReset) { det.reset(); pendingTrace = false; wantReset = false; }
+        if (paused) continue;
         if (!imuRead(a, g)) continue;
         double t = esp_timer_get_time() / 1e6;
         det.feedAccel(a[0], a[1], a[2]);
@@ -271,7 +276,8 @@ static void parseTrace(const std::string& line, putt::Trace& tr) {
 static void drawStatus() {
     canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2);
     const char* st; uint16_t col;
-    switch (detState) {
+    if (paused) { st = "En pausa"; col = GREY; }
+    else switch (detState) {
         case putt::State::ARMED: st = calibrating >= 0 ? "Calibrando: Listo" : "Listo"; col = C_GREEN; break;
         case putt::State::BACKSWING: case putt::State::DOWNSWING: st = "Golpe..."; col = AMBER; break;
         default: st = calibrating >= 0 ? "Calibrando: quieta..." : "Quieta en el address..."; col = GREY;
@@ -285,6 +291,11 @@ static void drawStatus() {
 static void drawNumbers() {
     char b[48];
     canvas.setTextDatum(middle_center);
+    if (paused) {
+        canvas.setFont(&fonts::FreeSansBold18pt7b); canvas.setTextColor(GREY); canvas.drawString("En pausa", 120, 55);
+        canvas.setFont(&fonts::Font2); canvas.drawString("no mide ni suena", 120, 88);
+        return;
+    }
     if (calibDoneAt && millis() - calibDoneAt < 5000) {   // the result of the calibration, big
         canvas.setFont(&fonts::FreeSansBold12pt7b); canvas.setTextColor(calibOk ? C_GREEN : AMBER);
         canvas.drawString(calibOk ? "Path calibrado" : "No se calibro", 120, 52);
@@ -348,12 +359,14 @@ static void drawTrace() {
 }
 
 // ---------- menu (side button moves, M5 chooses) ----------
-enum MenuItem { M_BACK, M_CALIB, M_HAND, M_NEW, M_OFF, M_COUNT };
+enum MenuItem { M_BACK, M_PAUSE, M_CALIB, M_HAND, M_SOUND, M_NEW, M_OFF, M_COUNT };
 static bool menuOpen = false; static int menuSel = 0; static uint32_t menuAt = 0;
 
 static std::string menuLabel(int i) {
     switch (i) {
         case M_BACK: return "Volver";
+        case M_PAUSE: return paused ? "Seguir midiendo" : "Pausar";
+        case M_SOUND: return sound ? "Sonido: si" : "Sonido: no";
         case M_CALIB: return std::isnan(det.pathOffset) ? "Calibrar path (sin calibrar)" : "Recalibrar path (ya calibrado)";
         case M_HAND: return det.leftHanded ? "Golfista: zurda" : "Golfista: diestra";
         case M_NEW: return "Nueva sesion (contador a 0)";
@@ -363,8 +376,11 @@ static std::string menuLabel(int i) {
 
 static void drawMenu() {
     canvas.setFont(&fonts::Font2); canvas.setTextDatum(middle_left);
-    for (int i = 0; i < M_COUNT; i++) {
-        int y = 30 + i * 19;
+    // five rows fit above the hint bar: the list scrolls with the selection
+    const int rows = 5;
+    int first = std::max(0, std::min(menuSel - 2, (int)M_COUNT - rows));
+    for (int i = first; i < std::min((int)M_COUNT, first + rows); i++) {
+        int y = 30 + (i - first) * 19;
         if (i == menuSel) { canvas.fillRoundRect(8, y - 9, 224, 18, 5, C_BLUE); canvas.setTextColor(C_WHITE); }
         else canvas.setTextColor(GREY);
         canvas.drawString(menuLabel(i).c_str(), 16, y);
@@ -373,13 +389,15 @@ static void drawMenu() {
 
 static void startCalibration() {
     calibrating = 0; calibRaw.clear(); calibMsg.clear(); wantReset = true; view = 0;
-    M5.Speaker.tone(3000, 60);
+    beep(3000, 60);
 }
 
 static void choose(int i) {
     menuOpen = false;
     switch (i) {
-        case M_CALIB: startCalibration(); break;
+        case M_PAUSE: paused = !paused; if (!paused) wantReset = true; break;
+        case M_SOUND: sound = !sound; prefs.putBool("sound", sound); menuOpen = true; menuAt = millis(); break;
+        case M_CALIB: paused = false; startCalibration(); break;
         case M_HAND: det.leftHanded = !det.leftHanded; prefs.putBool("lefty", det.leftHanded); menuOpen = true; menuAt = millis(); break;
         case M_NEW: count = 0; haveLast = false; calibMsg.clear(); break;
         case M_OFF: M5.Display.fillScreen(BG); delay(100); M5.Power.powerOff(); break;
@@ -399,6 +417,7 @@ static void drawHint() {
     }
     canvas.setTextColor(0xC618);
     const char* h = menuOpen ? "Lado: bajar     M5: elegir"
+        : paused ? "M5: seguir midiendo     Lado: menu"
         : calibrating >= 0 ? "M5: cancelar calibracion"
         : view == 0 ? "M5: recorrido     Lado: menu" : "M5: numeros     Lado: menu";
     canvas.drawString(h, 120, 127);
@@ -409,7 +428,7 @@ static void draw() {
     if (menuOpen) { canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE); canvas.drawString("Menu", 8, 1); drawMenu(); }
     else {
         drawStatus();
-        if (view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
+        if (paused || view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
     }
     drawHint();
     canvas.pushSprite(0, 0);
@@ -431,6 +450,7 @@ void setup() {
     imuSetup();
     gyroOffsetAtBoot();
     det.leftHanded = prefs.getBool("lefty", false);
+    sound = prefs.getBool("sound", true);
     det.pathOffset = prefs.getDouble("pathOff", NAN);
     clockFromRtc();
     LittleFS.begin(true);
@@ -450,6 +470,7 @@ void loop() {
     }
     if (M5.BtnA.wasPressed()) {
         if (menuOpen) choose(menuSel);
+        else if (paused) { paused = false; wantReset = true; }
         else if (calibrating >= 0) { calibrating = -1; calibMsg = "calibracion cancelada"; calibOk = false; calibDoneAt = millis(); }
         else view = 1 - view;
     }
@@ -457,12 +478,12 @@ void loop() {
     std::deque<Item> got; std::deque<std::string> why, cmds;
     { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }
     for (auto& c : cmds) handleCommand(c);
-    for (auto& w : why) { lastReject = w; rejectAt = millis(); M5.Speaker.tone(700, 120); }
+    for (auto& w : why) { lastReject = w; rejectAt = millis(); beep(700, 120); }
     for (auto& it : got) {
         if (calibrating >= 0) {
             if (!std::isnan(it.p.pathRaw)) calibRaw.push_back(it.p.pathRaw);
             calibrating = (int)calibRaw.size();
-            M5.Speaker.tone(2500, 40);
+            beep(2500, 40);
             if (calibrating >= CALIB_PUTTS) {
                 double mean, sd; putt::pathCalibration(calibRaw, mean, sd);
                 char b[48];
@@ -470,11 +491,11 @@ void loop() {
                     det.pathOffset = mean; prefs.putDouble("pathOff", mean);
                     snprintf(b, sizeof b, "dispersion +-%.1f grados", sd); calibMsg = b; calibrating = -1;
                     calibOk = true; calibDoneAt = millis(); view = 0;
-                    M5.Speaker.tone(3500, 150);
+                    beep(3500, 150);
                 } else {
                     snprintf(b, sizeof b, "Muy disperso (+-%.1f): 5 mas", sd); calibMsg = b;
                     calibRaw.clear(); calibrating = 0;
-                    calibOk = false; calibDoneAt = millis(); M5.Speaker.tone(500, 400);
+                    calibOk = false; calibDoneAt = millis(); beep(500, 400);
                 }
             }
             continue;

@@ -6,7 +6,7 @@ Firmware para el M5StickC PLUS2 atado al grip del putter. Lee el sensor de movim
 costado, el recorrido de la cabeza visto desde arriba. Cada putt queda guardado y se manda por
 Bluetooth al móvil.
 
-- Mide siempre; no hay pausa. Abajo de la pantalla dice qué hace cada botón.
+- Menú: Pausar (no mide ni suena; el botón M5 sigue), Sonido sí/no. Abajo de la pantalla dice qué hace cada botón.
 - Botón M5 (frente): números / recorrido.
 - Botón del costado: menú (calibrar el path con 5 putts rectos, diestra / zurda, nueva sesión,
   apagar). En el menú el costado baja y el M5 elige.
