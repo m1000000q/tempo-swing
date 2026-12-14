@@ -14,7 +14,7 @@
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.4";
+static const char* FW = "0.5";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -199,6 +199,7 @@ static const double CALIB_MAX_SPREAD = 4.0;
 static int calibrating = -1;  // -1: no; else putts taken
 static std::vector<double> calibRaw;
 static std::string calibMsg;
+static uint32_t calibDoneAt = 0; static bool calibOk = false;  // result screen after the 5th putt
 
 /** Why the stick last started: shown for a while if it was not a normal power-on (a crash, low battery). */
 static const char* bootWhy = nullptr;
@@ -270,11 +271,10 @@ static void parseTrace(const std::string& line, putt::Trace& tr) {
 static void drawStatus() {
     canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2);
     const char* st; uint16_t col;
-    if (calibrating >= 0) { st = "Calibrando path"; col = C_BLUE; }
-    else switch (detState) {
-        case putt::State::ARMED: st = "Listo"; col = C_GREEN; break;
+    switch (detState) {
+        case putt::State::ARMED: st = calibrating >= 0 ? "Calibrando: Listo" : "Listo"; col = C_GREEN; break;
         case putt::State::BACKSWING: case putt::State::DOWNSWING: st = "Golpe..."; col = AMBER; break;
-        default: st = "Quieta en el address..."; col = GREY;
+        default: st = calibrating >= 0 ? "Calibrando: quieta..." : "Quieta en el address..."; col = GREY;
     }
     canvas.fillCircle(8, 9, 4, col);
     canvas.setTextColor(col); canvas.drawString(st, 17, 1);
@@ -285,7 +285,15 @@ static void drawStatus() {
 static void drawNumbers() {
     char b[48];
     canvas.setTextDatum(middle_center);
+    if (calibDoneAt && millis() - calibDoneAt < 5000) {   // the result of the calibration, big
+        canvas.setFont(&fonts::FreeSansBold12pt7b); canvas.setTextColor(calibOk ? C_GREEN : AMBER);
+        canvas.drawString(calibOk ? "Path calibrado" : "No se calibro", 120, 52);
+        canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE); canvas.drawString(calibMsg.c_str(), 120, 84);
+        return;
+    }
     if (calibrating >= 0) {
+        canvas.setTextColor(C_WHITE); canvas.setFont(&fonts::FreeSansBold18pt7b);
+        canvas.setFont(&fonts::Font2); canvas.setTextColor(C_BLUE); canvas.drawString("CALIBRAR PATH", 120, 30);
         canvas.setTextColor(C_WHITE); canvas.setFont(&fonts::FreeSansBold18pt7b);
         snprintf(b, sizeof b, "%d / %d", calibrating, CALIB_PUTTS); canvas.drawString(b, 120, 58);
         canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
@@ -297,7 +305,7 @@ static void drawNumbers() {
         canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
         canvas.drawString("Quedate quieta en el address", 120, 52);
         canvas.drawString("y patea cuando diga Listo", 120, 72);
-        if (!calibMsg.empty()) { canvas.setTextColor(C_GREEN); canvas.drawString(calibMsg.c_str(), 120, 98); }
+        canvas.setTextColor(GREY); canvas.drawString(std::isnan(det.pathOffset) ? "Path sin calibrar (menu)" : "Path calibrado", 120, 98);
         return;
     }
     // face (left) and path (right)
@@ -346,7 +354,7 @@ static bool menuOpen = false; static int menuSel = 0; static uint32_t menuAt = 0
 static std::string menuLabel(int i) {
     switch (i) {
         case M_BACK: return "Volver";
-        case M_CALIB: return std::isnan(det.pathOffset) ? "Calibrar path" : "Recalibrar path";
+        case M_CALIB: return std::isnan(det.pathOffset) ? "Calibrar path (sin calibrar)" : "Recalibrar path (ya calibrado)";
         case M_HAND: return det.leftHanded ? "Golfista: zurda" : "Golfista: diestra";
         case M_NEW: return "Nueva sesion (contador a 0)";
         default: return "Apagar";
@@ -442,14 +450,14 @@ void loop() {
     }
     if (M5.BtnA.wasPressed()) {
         if (menuOpen) choose(menuSel);
-        else if (calibrating >= 0) { calibrating = -1; calibMsg = "Calibracion cancelada"; }
+        else if (calibrating >= 0) { calibrating = -1; calibMsg = "calibracion cancelada"; calibOk = false; calibDoneAt = millis(); }
         else view = 1 - view;
     }
 
     std::deque<Item> got; std::deque<std::string> why, cmds;
     { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }
     for (auto& c : cmds) handleCommand(c);
-    for (auto& w : why) { lastReject = w; rejectAt = millis(); if (calibrating < 0) M5.Speaker.tone(700, 120); }
+    for (auto& w : why) { lastReject = w; rejectAt = millis(); M5.Speaker.tone(700, 120); }
     for (auto& it : got) {
         if (calibrating >= 0) {
             if (!std::isnan(it.p.pathRaw)) calibRaw.push_back(it.p.pathRaw);
@@ -460,11 +468,13 @@ void loop() {
                 char b[48];
                 if (sd <= CALIB_MAX_SPREAD) {
                     det.pathOffset = mean; prefs.putDouble("pathOff", mean);
-                    snprintf(b, sizeof b, "Path calibrado (+-%.1f)", sd); calibMsg = b; calibrating = -1;
+                    snprintf(b, sizeof b, "dispersion +-%.1f grados", sd); calibMsg = b; calibrating = -1;
+                    calibOk = true; calibDoneAt = millis(); view = 0;
                     M5.Speaker.tone(3500, 150);
                 } else {
-                    snprintf(b, sizeof b, "Muy disperso (+-%.1f): otra vez", sd); calibMsg = b;
+                    snprintf(b, sizeof b, "Muy disperso (+-%.1f): 5 mas", sd); calibMsg = b;
                     calibRaw.clear(); calibrating = 0;
+                    calibOk = false; calibDoneAt = millis(); M5.Speaker.tone(500, 400);
                 }
             }
             continue;
