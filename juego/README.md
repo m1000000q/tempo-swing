@@ -12,3 +12,20 @@ Publicada en https://putt-juego.vercel.app
 
 Imágenes (Poly Haven, CC0): fondo y luz `limpopo_golf_course`, detalle de pasto `leafy_grass`
 y `sparse_grass`, arena `park_sand`. Three.js 0.187.
+
+## Campos de EE. UU. con caídas reales
+
+Pebble Beach, Bethpage Black, Pinehurst No. 2, Torrey Pines South, TPC Sawgrass (Stadium),
+Chambers Bay, Whistling Straits y TPC Harding Park. Las formas salen de OpenStreetMap y las
+alturas del green del LiDAR público del USGS (3DEP, 1 m), suavizadas y guardadas en `dem/`.
+Faltan unos pocos hoyos que OpenStreetMap no tiene mapeados.
+
+Para regenerarlos (desde `juego/herramientas/`): `python3 osmapi.py <campo> <lat> <lon> [radio]`
+y después `python3 lidar.py <campo>`; luego copiar los `us_courses_*.json` a `cursos_eeuu.json`
+y correr `armar.py`.
+
+## Repaso del putt e idioma
+
+Después de cada putt: Repetir (R), Desde arriba / Desde atrás (V), con la línea recta al hoyo,
+el quiebre máximo y dónde quedó. Fichas con velocidad de cabeza y de bola, cara, path, tempo,
+backswing y recorrido. Botón English / Español (arranca en el idioma del navegador).

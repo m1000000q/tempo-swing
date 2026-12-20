@@ -48,5 +48,8 @@ for f,name in [('cng.json','Centro Nacional de Golf'),('barberan.json','Barberá
         res.append({'n':int(h['tags']['ref']),'par':int(h['tags'].get('par') or 0),'green':sh(green),'from':[round(ax/n,3),round(ay/n,3)],'f':feats})
     out.append({'name':name,'holes':res})
     print(name,len(res),'holes',[len(h['green']) for h in res])
+# campos de EE. UU. con caídas reales: los arma lidar.py (cursos_eeuu.json + dem/)
+us=os.path.join(os.path.dirname(__file__),'cursos_eeuu.json')
+if os.path.exists(us):out+=json.load(open(us))
 c=json.dumps(out,separators=(',',':'))
 open(os.path.join(os.path.dirname(__file__),'index.html'),'w').write(open(TPL).read().replace('/*COURSES*/',c))

@@ -46,6 +46,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .btn.sel{background:var(--flag);color:#1a1400;border-color:var(--flag)}
 .btn:focus-visible,.hb:focus-visible{outline:3px solid var(--flag);outline-offset:2px}
 .btns{display:flex;flex-wrap:wrap;gap:calc(var(--u)*.7)}
+.btns.cg{display:grid;grid-template-columns:1fr 1fr}.btns.cg .btn{text-align:left;padding:calc(var(--u)*.7) calc(var(--u)*1)}.btns.cg small{display:block;font-weight:400;opacity:.65;font-size:.8em}
+.sub{color:var(--mute);font-size:.72em;margin:calc(var(--u)*.9) 0 calc(var(--u)*.4)}
 .col{flex-direction:column}
 .holes{display:grid;grid-template-columns:repeat(6,1fr);gap:calc(var(--u)*.6)}
 .hb{border:2px solid var(--line);background:transparent;border-radius:calc(var(--u)*.6);padding:calc(var(--u)*.7) 0;font:800 calc(var(--u)*2.6)/1 'Barlow Condensed',sans-serif}
@@ -62,7 +64,7 @@ table.card td,table.card th{border:1px solid var(--line);text-align:center;paddi
 table.card th{color:var(--mute);font-weight:400}
 table.card td{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:1.25em}
 .b1{color:var(--flag)}.b3{color:var(--bad)}
-.tiles{position:absolute;right:calc(var(--u)*1.6);top:calc(var(--u)*1.6);width:calc(var(--u)*19);display:grid;grid-template-columns:1fr 1fr;gap:calc(var(--u)*.5);pointer-events:none;transition:opacity .3s}
+.tiles{position:absolute;right:calc(var(--u)*1.6);top:calc(var(--u)*1.6);width:calc(var(--u)*40);display:grid;grid-template-columns:repeat(4,1fr);gap:calc(var(--u)*.5);pointer-events:none;transition:opacity .3s}
 .tiles[hidden]{display:none}
 .tile{background:rgba(20,24,28,.86);border-radius:calc(var(--u)*.4);padding:calc(var(--u)*.7) calc(var(--u)*.8);text-align:center;border-top:3px solid var(--c,#2fbf6b)}
 .tile b{display:block;font:600 calc(var(--u)*1.25)/1 Barlow,sans-serif;letter-spacing:.1em;color:var(--mute);text-transform:uppercase}
@@ -112,10 +114,12 @@ const S={
   ball:[0,-5], aim:0, putts:0, trails:[], anim:null, last:null, holed:false, lie:'green',
   conn:'off', bat:null, lefty:store.get('lefty',false),
   k:store.get('k',1.3), calib:store.get('calib',[]), calibPending:null, calibMeters:3,
-  read:false, readSol:null,
+  read:false, readSol:null, view:null,
+  lang:store.get('lang',(navigator.language||'es').toLowerCase().startsWith('es')?'es':'en'),
   slopes:store.get('slopes',true), gimme:store.get('gimme',true), sound:store.get('sound',true)
 };
-const fmt=(x,d=1)=>x.toFixed(d).replace('.',',');
+const L=(es,en)=>S.lang==='en'?en:es;
+const fmt=(x,d=1)=>S.lang==='en'?x.toFixed(d):x.toFixed(d).replace('.',',');
 const cm=m=>Math.round(Math.abs(m)*100);
 const sgn=(x,d=1)=>(x>0?'+':x<0?'−':'')+fmt(Math.abs(x),d);
 const len=v=>Math.hypot(v[0],v[1]);
@@ -143,27 +147,39 @@ function loadHole(ci,hi){
   const c=COURSES[ci],h=c.holes[hi],rnd=mulberry((ci+1)*1000+h.n);
   const xs=h.green.map(p=>p[0]),ys=h.green.map(p=>p[1]);
   const box=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
-  // caídas: inclinación general + dos lomas suaves (inventadas: el mapa no trae alturas)
+  let greenH,grad;
+  const D=c.id&&DEM[c.id]&&DEM[c.id][h.n];
+  if(D){
+    // caídas reales: alturas LiDAR (USGS 3DEP) en una grilla de 1 m, interpoladas
+    const bil=(A,x,y)=>{
+      const fx=Math.max(0,Math.min(D.nx-1.0001,x-D.x0)),fy=Math.max(0,Math.min(D.ny-1.0001,y-D.y0));
+      const i=fx|0,j=fy|0,u=fx-i,v=fy-j,k=j*D.nx+i;
+      return A[k]*(1-u)*(1-v)+A[k+1]*u*(1-v)+A[k+D.nx]*(1-u)*v+A[k+D.nx+1]*u*v};
+    greenH=(x,y)=>S.slopes?bil(D.H,x,y):0;
+    grad=(x,y)=>S.slopes?[bil(D.GX,x,y),bil(D.GY,x,y)]:[0,0];
+  }else{
+  // caídas inventadas: inclinación general + dos lomas suaves (el mapa no trae alturas)
   const tilt=0.006+rnd()*0.012,ta=rnd()*Math.PI*2;
   const bumps=[0,1].map(()=>({x:box[0]+rnd()*(box[2]-box[0]),y:box[1]+rnd()*(box[3]-box[1]),a:(rnd()<.5?-1:1)*(0.05+rnd()*0.1),s:3+rnd()*3}));
-  const greenH=(x,y)=>{
+  greenH=(x,y)=>{
     if(!S.slopes)return 0;
     let v=tilt*(x*Math.cos(ta)+y*Math.sin(ta));
     for(const b of bumps){const dx=x-b.x,dy=y-b.y;v+=b.a*Math.exp(-(dx*dx+dy*dy)/(2*b.s*b.s))}
     return v;
   };
-  const grad=(x,y)=>{
+  grad=(x,y)=>{
     if(!S.slopes)return[0,0];
     let gx=tilt*Math.cos(ta),gy=tilt*Math.sin(ta);
     for(const b of bumps){const dx=x-b.x,dy=y-b.y,e=b.a*Math.exp(-(dx*dx+dy*dy)/(2*b.s*b.s))/(b.s*b.s);gx-=e*dx;gy-=e*dy}
     return[gx,gy];
   };
+  }
   const fringe=offset(h.green,0.9);
   const ph=[rnd()*6,rnd()*6,rnd()*6];
   const bunkers=h.f.filter(f=>f[0]==='bunker').map(f=>f[1]),waters=h.f.filter(f=>f[0]==='water').map(f=>f[1]);
   const heightAt=(x,y)=>{
     const p=[x,y];let v=greenH(x,y);
-    if(!inside(p,fringe)){
+    if(!D&&!inside(p,fringe)){
       const d=edgeDist(p,fringe),w=smooth(0,14,d);
       v+=w*(0.12*Math.sin(x*0.08+ph[0])*Math.cos(y*0.07+ph[1]));
     }
@@ -184,6 +200,23 @@ function loadHole(ci,hi){
     trees.push({p,h:7+rnd()*9,w:2.4+rnd()*2.6,t:rnd(),k:rnd()<.3?'pine':'round'});
   }
   return {...h,course:c.name,box,grad,greenH,heightAt,trees,fringe,bunkers,waters};
+}
+// ---------- Caídas reales (se bajan al elegir el campo) ----------
+const DEM={};
+async function ensureDem(c){
+  if(!c.id||DEM[c.id])return;
+  const r=await fetch('dem/'+c.id+'.json');const j=await r.json(),out={};
+  for(const n in j){
+    const d=j[n],b=atob(d.h),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);
+    const I=new Int16Array(u.buffer),H=new Float32Array(I.length),GX=new Float32Array(I.length),GY=new Float32Array(I.length);
+    for(let i=0;i<I.length;i++)H[i]=I[i]/1000;
+    for(let y=0;y<d.ny;y++)for(let x=0;x<d.nx;x++){
+      const k=y*d.nx+x,xa=Math.max(0,x-1),xb=Math.min(d.nx-1,x+1),ya=Math.max(0,y-1),yb=Math.min(d.ny-1,y+1);
+      GX[k]=(H[y*d.nx+xb]-H[y*d.nx+xa])/(xb-xa);GY[k]=(H[yb*d.nx+x]-H[ya*d.nx+x])/(yb-ya);
+    }
+    out[n]={...d,H,GX,GY};
+  }
+  DEM[c.id]=out;
 }
 function placeBall(kind){
   const h=S.hole,rnd=Math.random;
@@ -253,7 +286,8 @@ function parsePutt(line){
 function onPutt(p){
   if(S.mode==='calib'){S.calibPending=p;render();beep(880,.08);return}
   if(S.mode!=='play'||S.holed)return;
-  if(S.anim)finishAnim();
+  if(S.anim){if(S.anim.replay)S.anim=null;else finishAnim()}
+  S.view=null;
   const path=isFinite(p.path)?p.path:0;
   const deg=(0.85*(p.face||0)+0.15*path)*(S.lefty?-1:1);   // + cerrada: a la izquierda (diestra)
   const dir=rot(aimDir(),deg*Math.PI/180),v0=Math.max(0,p.speed)*S.k;
@@ -265,24 +299,24 @@ function onPutt(p){
   render();
 }
 function finishAnim(){
-  const a=S.anim;if(!a)return;S.anim=null;a.trail.geometry.setDrawRange(0,Infinity);
-  const L=S.last,sim=L.sim;
-  if(sim.res==='water'){S.putts++;toast('¡Al agua!','+1 golpe: vuelve a donde estaba');S.ball=L.from;beep(200,.3)}
-  else if(sim.res==='holed')holeOut('¡Embocada!');
+  const a=S.anim;if(!a||a.replay)return;S.anim=null;a.trail.geometry.setDrawRange(0,Infinity);
+  const LL=S.last,sim=LL.sim;
+  if(sim.res==='water'){S.putts++;toast(L('¡Al agua!','In the water!'),L('+1 golpe: vuelve a donde estaba','+1 stroke: ball goes back'));S.ball=LL.from;beep(200,.3)}
+  else if(sim.res==='holed')holeOut(L('¡Embocada!','Holed!'));
   else{
     S.ball=sim.end;S.lie=lieAt(S.ball);
     const d=len(S.ball);
-    if(S.gimme&&d<=GIMME){S.putts++;holeOut('Dada',`${cm(d)} cm`)}
+    if(S.gimme&&d<=GIMME){S.putts++;holeOut(L('Dada','Gimme'),`${cm(d)} cm`)}
     else{
-      const past=(S.ball[0]*L.from[0]+S.ball[1]*L.from[1])<0;
-      toast(sim.res==='bunker'?'Bunker':sim.lipped?'¡Se salió!':past?'Larga':'Corta',`${fmt(d,d<3?2:1)} m al hoyo`);
+      const past=(S.ball[0]*LL.from[0]+S.ball[1]*LL.from[1])<0;
+      toast(sim.res==='bunker'?'Bunker':sim.lipped?L('¡Se salió!','Lipped out!'):past?L('Larga','Long'):L('Corta','Short'),`${fmt(d,d<3?2:1)} m ${L('al hoyo','to the hole')}`);
     }
   }
   S.aim=0;S.readSol=null;if(S.read&&!S.holed)S.readSol=solveRead();render();
 }
 function holeOut(title,sub){
   S.holed=true;
-  const names={1:'Birdie',2:'Par',3:'Bogey',4:'Doble bogey'};
+  const names={1:'Birdie',2:'Par',3:'Bogey',4:L('Doble bogey','Double bogey')};
   toast(title,sub||`${S.putts} putt${S.putts>1?'s':''} · ${names[S.putts]||S.putts+' putts'}`);
   beep(660,.12);setTimeout(()=>beep(990,.22),130);
   if(S.round){S.round.card[S.round.i]=S.putts;setTimeout(nextHole,2800)}
@@ -295,7 +329,9 @@ function nextHole(){
   startHole(S.round.list[S.round.i],true);
 }
 function startHole(hi,auto){
-  S.chase=null;S.hi=hi;S.hole=loadHole(S.ci,hi);S.putts=0;S.last=null;S.holed=false;S.aim=0;S.anim=null;
+  const c=COURSES[S.ci];
+  if(c.id&&!DEM[c.id]){toast(L('Bajando caídas reales…','Loading real slopes…'),L('LiDAR del campo','course LiDAR'));ensureDem(c).then(()=>startHole(hi,auto)).catch(()=>{toast(L('Sin conexión','Offline'),L('no pude bajar las caídas','could not load the slopes'));DEM[c.id]={};startHole(hi,auto)});return}
+  S.chase=null;S.view=null;S.hi=hi;S.hole=loadHole(S.ci,hi);S.putts=0;S.last=null;S.holed=false;S.aim=0;S.anim=null;
   placeBall(S.start);S.lie=lieAt(S.ball);S.readSol=null;
   buildHole();
   S.mode=auto?'play':'pick';snapCam=true;render();
@@ -309,17 +345,17 @@ function gauss(){let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();r
 function fakePutt(){
   const D=S.mode==='calib'?S.calibMeters:len(S.ball)*Math.sqrt(FRICTION[S.lie]||1);
   const v=Math.sqrt(2*DECEL*(D+0.3))/S.k*(1+0.08*gauss());
-  onPutt({face:0.9*gauss(),tempo:2+0.25*gauss(),speed:v,back:4+D,backMs:600,downMs:300,ts:Date.now(),path:1.5*gauss(),fake:true});
+  onPutt({face:0.9*gauss(),tempo:2+0.25*gauss(),speed:v,back:6+1.5*D,backMs:600,downMs:300,ts:Date.now(),path:1.5*gauss(),fake:true});
 }
 
 // ---------- Bluetooth (servicio UART de Nordic del M5) ----------
 let rxChar=null,buf='';
 async function connect(){
-  if(!navigator.bluetooth){toast('Sin Bluetooth','Usá Chrome en una compu o en Android');return}
+  if(!navigator.bluetooth){toast(L('Sin Bluetooth','No Bluetooth'),L('Usá Chrome en una compu o en Android','Use Chrome on a computer or Android'));return}
   try{
     S.conn='wait';render();
     const dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Golf Putt'},{services:[SVC]}],optionalServices:[SVC]});
-    dev.addEventListener('gattserverdisconnected',()=>{S.conn='off';render();toast('M5 desconectado')});
+    dev.addEventListener('gattserverdisconnected',()=>{S.conn='off';render();toast(L('M5 desconectado','M5 disconnected'))});
     const srv=await dev.gatt.connect(),svc=await srv.getPrimaryService(SVC);
     const tx=await svc.getCharacteristic(TX);rxChar=await svc.getCharacteristic(RX);
     tx.addEventListener('characteristicvaluechanged',e=>{
@@ -329,8 +365,8 @@ async function connect(){
     await tx.startNotifications();
     S.conn='on';render();
     await send('TIME '+Date.now());await send('INFO');
-    toast('M5 conectado');
-  }catch(e){S.conn='off';render();if(e.name!=='NotFoundError')toast('No se pudo conectar',e.message)}
+    toast(L('M5 conectado','M5 connected'));
+  }catch(e){S.conn='off';render();if(e.name!=='NotFoundError')toast(L('No se pudo conectar','Could not connect'),e.message)}
 }
 async function send(s){if(rxChar)await rxChar.writeValueWithoutResponse(new TextEncoder().encode(s+'\n'))}
 function onLine(l){
@@ -345,7 +381,7 @@ function saveCalib(){
   const p=S.calibPending;if(!p)return;
   S.calib.push(Math.sqrt(2*DECEL*S.calibMeters)/p.speed);if(S.calib.length>8)S.calib.shift();
   const s=[...S.calib].sort((a,b)=>a-b);S.k=s[Math.floor(s.length/2)];
-  store.set('calib',S.calib);store.set('k',S.k);S.calibPending=null;toast('Guardado');render();
+  store.set('calib',S.calib);store.set('k',S.k);S.calibPending=null;toast(L('Guardado','Saved'));render();
 }
 
 // =====================================================================
@@ -383,7 +419,7 @@ function orientWorld(view2d){                    // gira la foto para que el pai
 }
 async function loadAssets(){
   const tl=new THREE.TextureLoader(),el=document.getElementById('loading');let n=0;const tot=6;
-  const step=()=>{n++;el.textContent=`Cargando… ${Math.round(n/tot*100)}%`};
+  const step=()=>{n++;el.textContent=`${L('Cargando…','Loading…')} ${Math.round(n/tot*100)}%`};
   const tex=(u,srgb,rep)=>new Promise((ok,ko)=>tl.load(u,t=>{if(srgb)t.colorSpace=THREE.SRGBColorSpace;if(rep){t.wrapS=t.wrapT=THREE.RepeatWrapping}t.anisotropy=renderer.capabilities.getMaxAnisotropy();step();ok(t)},undefined,ko));
   const [bg,gd,gn,sd,turf,hdr]=await Promise.all([tex('tex/limpopo_bg.jpg',true),tex('tex/grass_d.jpg',true,true),tex('tex/grass_n.jpg',false,true),tex('tex/sand_d.jpg',true,true),tex('tex/turf_n.jpg',false,true),
     new Promise((ok,ko)=>new HDRLoader().load('tex/limpopo_1k.hdr',t=>{step();ok(t)},undefined,ko))]);
@@ -395,7 +431,7 @@ async function loadAssets(){
 const disc=new THREE.CircleGeometry(1,14).rotateX(-Math.PI/2);
 
 const gridU=new THREE.Vector2(1,1);
-let marker=null,readDots=null,holeGroup=null,terrain=null,ballMesh=null,flag=null,slopeDots=null,aimDots=null,dotData=[],trailGroup=null,flagBase=null;
+let startMark=null,marker=null,readDots=null,holeGroup=null,terrain=null,ballMesh=null,flag=null,slopeDots=null,aimDots=null,dotData=[],trailGroup=null,flagBase=null;
 function paintTexture(h,x0,y0,SIZE,T){
   const c=document.createElement('canvas');c.width=c.height=T;const g=c.getContext('2d'),s=T/SIZE;
   const P=p=>[(p[0]-x0)*s,(y0+SIZE-p[1])*s];
@@ -492,6 +528,7 @@ function buildHole(){
   // bola
   ballMesh=new THREE.Mesh(new THREE.SphereGeometry(BALL_DRAW,32,20),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.28,metalness:0,envMapIntensity:.6}));
   ballMesh.castShadow=true;holeGroup.add(ballMesh);
+  startMark=new THREE.Mesh(new THREE.RingGeometry(0.05,0.075,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false}));startMark.visible=false;holeGroup.add(startMark);
   marker=new THREE.Mesh(new THREE.RingGeometry(0.28,0.42,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffd23f,transparent:true,opacity:.95,depthWrite:false}));holeGroup.add(marker);
   // caídas: puntitos que se mueven cuesta abajo
   dotData=[];
@@ -504,7 +541,7 @@ function buildHole(){
   const col=new THREE.Color();
   dotData.forEach((d,i)=>{col.setRGB(1,1,1);slopeDots.setColorAt(i,col)});
   holeGroup.add(slopeDots);
-  aimDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false}),80);
+  aimDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false}),160);
   holeGroup.add(aimDots);
   readDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({color:0x4fd8ff,transparent:true,opacity:.95,depthWrite:false}),160);readDots.count=0;holeGroup.add(readDots);
   orientWorld([-h.from[0],-h.from[1]]);
@@ -538,6 +575,14 @@ function camTarget(now){
     const c=W3(cxm,cym,h.heightAt(cxm,cym));
     const p=W3(cxm+h.from[0]*ext*0.45,cym+h.from[1]*ext*0.45,ext*1.55+6);
     return [p,c];
+  }
+  if(S.view&&S.last&&!(S.anim&&!S.anim.replay)){   // repaso del último putt
+    const L=S.last,pts=L.sim.pts,all=[[0,0],L.from,L.sim.end,...pts.filter((q,i)=>i%4===0)];
+    const xs=all.map(q=>q[0]),ys=all.map(q=>q[1]),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+    const cx=(x0+x1)/2,cy=(y0+y1)/2,ext=Math.max(1.6,x1-x0,y1-y0),f=nrm([-L.from[0],-L.from[1]]);
+    if(S.view==='top'){const c=W3(cx,cy,h.heightAt(cx,cy));return [W3(cx-f[0]*ext*0.35,cy-f[1]*ext*0.35,h.heightAt(cx,cy)+ext*1.9+2.5),c]}
+    const b=L.from,bz=h.heightAt(b[0],b[1]),d=Math.max(2,len(b));     // 'line': desde atrás de la bola, más alto
+    return [W3(b[0]-f[0]*(1.2+d*0.18),b[1]-f[1]*(1.2+d*0.18),bz+1.1+d*0.16),W3(cx+f[0]*0.3,cy+f[1]*0.3,h.heightAt(cx,cy))];
   }
   if(S.anim){                                    // cámara que acompaña la bola
     const a=S.anim,q=ballPos(now),pts=a.sim.pts,i=Math.max(1,a.i||1);
@@ -575,9 +620,9 @@ function frame(now){
     // bola
     let bp=ballPos(now),show=!S.holed||!!S.anim;
     if(S.anim){const a=S.anim;a.trail.geometry.setDrawRange(0,Math.ceil(Math.min(1,a.i/(a.sim.pts.length-1))*a.trail.userData.seg)*6*6);
-      if(a.done){if(a.sim.res==='holed')show=false;setTimeout(finishAnim,0)}}
+      if(a.done){if(a.sim.res==='holed')show=false;if(a.replay){if(!a.hold)a.hold=now;if(now-a.hold>900){S.anim=null;render()}}else setTimeout(finishAnim,0)}}
     ballMesh.visible=show;
-    marker.visible=S.mode==='pick';marker.position.set(bp[0],h.heightAt(bp[0],bp[1])+0.01,-bp[1]);marker.scale.setScalar(1+0.12*Math.sin(now/250));
+    marker.visible=S.mode==='pick';startMark.visible=S.mode==='play'&&!!S.last&&(!!S.view||!!(S.anim&&S.anim.replay));if(startMark.visible){const f=S.last.from;startMark.position.set(f[0],h.heightAt(f[0],f[1])+0.006,-f[1])}marker.position.set(bp[0],h.heightAt(bp[0],bp[1])+0.01,-bp[1]);marker.scale.setScalar(1+0.12*Math.sin(now/250));
     ballMesh.position.copy(W3(bp[0],bp[1],h.heightAt(bp[0],bp[1])+BALL_DRAW));
     if(S.anim){const a=S.anim;ballMesh.rotation.x-=dt*a.speed*3}
     // bandera que flamea
@@ -589,11 +634,16 @@ function frame(now){
     for(let i=0;i<dotData.length;i++){const d=dotData[i],ph=(now/1700+d.o)%1,x=d.x+d.dx*0.45*ph,y=d.y+d.dy*0.45*ph,s=0.03*big*Math.sin(Math.PI*ph);
       m4.compose(v3.set(x,h.heightAt(x,y)+0.004,-y),q4.identity(),s3.set(s,s,s));slopeDots.setMatrixAt(i,m4)}
     slopeDots.instanceMatrix.needsUpdate=true;
-    {const sh=terrain.material.userData.sh;if(sh){sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick')?1:0;sh.uniforms.fadeOn.value=S.mode==='pick'?0:1}}
-    bgSphere.visible=S.mode!=='pick';slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&S.read));
+    {const sh=terrain.material.userData.sh;if(sh){sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick'||S.view==='top')?1:0;sh.uniforms.fadeOn.value=S.mode==='pick'||S.view==='top'?0:1}}
+    bgSphere.visible=S.mode!=='pick'&&S.view!=='top';slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&(S.read||S.view==='top')));
     // puntos de apuntar
     let n=0;
-    if(S.mode==='play'&&!S.anim&&!S.holed){
+    if(S.mode==='play'&&S.view&&S.last&&!S.anim){             // repaso: línea recta de la salida al hoyo
+      const f0=S.last.from,L=len(f0),d=nrm([-f0[0],-f0[1]]);
+      for(let s=0.1;s<=L&&n<160;s+=0.12){const x=f0[0]+d[0]*s,y=f0[1]+d[1]*s;
+        m4.compose(v3.set(x,h.heightAt(x,y)+0.005,-y),q4.identity(),s3.set(.012,.012,.012));aimDots.setMatrixAt(n++,m4)}
+    }
+    if(S.mode==='play'&&!S.anim&&!S.holed&&!S.view){
       const d=aimDir(),L=Math.max(1,len(S.ball)*0.85),ph=(now/900)%1;
       for(let s=0.1+ph*0.15;s<=L&&n<80;s+=0.15){const x=S.ball[0]+d[0]*s,y=S.ball[1]+d[1]*s,r=0.016*(1-0.4*s/L);
         m4.compose(v3.set(x,h.heightAt(x,y)+0.005,-y),q4.identity(),s3.set(r,r,r));aimDots.setMatrixAt(n++,m4)}
@@ -627,7 +677,7 @@ canvas.addEventListener('pointerdown',e=>{
   ray.setFromCamera(new THREE.Vector2((e.clientX-rc.left)/rc.width*2-1,-(e.clientY-rc.top)/rc.height*2+1),camera);
   const hit=ray.intersectObject(terrain)[0];if(!hit)return;
   const p=[hit.point.x,-hit.point.z];
-  if(!inside(p,S.hole.fringe)){toast('Fuera del green');return}
+  if(!inside(p,S.hole.fringe)){toast(L('Fuera del green','Off the green'));return}
   if(len(p)<0.5)return;
   S.ball=p;S.lie=lieAt(p);render();
 });
@@ -681,17 +731,23 @@ const tilesEl=document.getElementById('tiles'),hud=document.getElementById('hud'
 let hudKey='';
 function updateHud(){
   let hh='',cc='',hi='';
-  if(S.mode==='play'){const d=len(S.ball);hh=`<div class="t">HOYO ${S.hole.n}</div><div class="s">${S.holed?'Embocada':fmt(d,d<3?2:1)+' m al hoyo'} · putt ${S.putts+(S.holed?0:1)}</div>`}
-  else if(S.mode==='pick'){hh=`<div class="t">HOYO ${S.hole.n}</div><div class="s">${S.hole.course} · ${fmt(len(S.ball))} m</div>`;hi='Tocá el green para elegir desde dónde'}
-  else if(S.mode==='menu')cc=`<div class="t">PUTT</div><div class="s">Hoyos reales · con tu putter y el M5</div>`;
-  else if(S.mode==='calib')cc=`<div class="t" style="font-size:calc(var(--u)*8)">${S.calibPending?`Cabeza a ${fmt(S.calibPending.speed,2)} m/s`:'Pegá un putt con bola'}</div><div class="s">${S.calibPending?'Medí cuánto rodó y guardalo en el panel':'En tu alfombra, a la distancia que quieras'}</div>`;
-  else if(S.mode==='card'){const R=S.round,tot=R.card.reduce((a,b)=>a+(b||0),0),diff=tot-R.card.length*2;cc=`<div class="t">${tot} putts</div><div class="s">${diff===0?'Al par (2 por hoyo)':diff<0?`${-diff} bajo par`:`${diff} sobre par`}</div>`}
-  let tl='';const L=S.last;
-  if(S.mode==='play'&&L&&!S.anim){const p=L.p,d=len(S.ball),fc=Math.abs(p.face)<1?'#2fbf6b':Math.abs(p.face)<2?'#ffd23f':'#ff6b5a',tc=Math.abs(p.tempo-2)<.3?'#2fbf6b':'#ffd23f';
-    const rolled=L.sim.pts.reduce((a,q,i,arr)=>i?a+Math.hypot(q[0]-arr[i-1][0],q[1]-arr[i-1][1]):0,0);
+  if(S.mode==='play'){const d=len(S.ball);hh=`<div class="t">${L('HOYO','HOLE')} ${S.hole.n}</div><div class="s">${S.holed?L('Embocada','Holed'):fmt(d,d<3?2:1)+' m '+L('al hoyo','to the hole')} · putt ${S.putts+(S.holed?0:1)}</div>`}
+  else if(S.mode==='pick'){hh=`<div class="t">${L('HOYO','HOLE')} ${S.hole.n}</div><div class="s">${S.hole.course} · ${fmt(len(S.ball))} m</div>`;hi=L('Tocá el green para elegir desde dónde','Tap the green to choose where to putt from')}
+  else if(S.mode==='menu')cc=`<div class="t">PUTT</div><div class="s">${L('Hoyos reales · con tu putter y el M5','Real holes · with your putter and the M5')}</div>`;
+  else if(S.mode==='calib')cc=`<div class="t" style="font-size:calc(var(--u)*8)">${S.calibPending?`${L('Cabeza a','Head speed')} ${fmt(S.calibPending.speed,2)} m/s`:L('Pegá un putt con bola','Hit a putt with a ball')}</div><div class="s">${S.calibPending?L('Medí cuánto rodó y guardalo en el panel','Measure how far it rolled and save it in the panel'):L('En tu alfombra, a la distancia que quieras','On your mat, any distance you like')}</div>`;
+  else if(S.mode==='card'){const R=S.round,tot=R.card.reduce((a,b)=>a+(b||0),0),diff=tot-R.card.length*2;cc=`<div class="t">${tot} putts</div><div class="s">${diff===0?L('Al par (2 por hoyo)','Even par (2 per hole)'):diff<0?`${-diff} ${L('bajo par','under par')}`:`${diff} ${L('sobre par','over par')}`}</div>`}
+  let tl='';const LL=S.last;
+  if(S.mode==='play'&&LL&&!S.anim){const p=LL.p,d=len(S.ball),fc=Math.abs(p.face)<1?'#2fbf6b':Math.abs(p.face)<2?'#ffd23f':'#ff6b5a',tc=Math.abs(p.tempo-2)<.3?'#2fbf6b':'#ffd23f';
+    const rolled=LL.sim.pts.reduce((a,q,i,arr)=>i?a+Math.hypot(q[0]-arr[i-1][0],q[1]-arr[i-1][1]):0,0);
     const t=(lab,val,u,c)=>`<div class="tile" style="--c:${c||'#2fbf6b'}"><b>${lab}</b><span>${val}</span><i>${u||'&nbsp;'}</i></div>`;
-    tl=t('Bola',fmt(L.v0,2),'m/s')+t('Cara',sgn(p.face),Math.abs(p.face)<.25?'° cuadrada':p.face>0?'° cerrada':'° abierta',fc)+t('Path',isFinite(p.path)?sgn(p.path):'–','grados')+
-       t('Tempo',fmt(p.tempo)+':1','ideal 2:1',tc)+t('Rodó',fmt(rolled,2),'m')+t('Al hoyo',S.holed?'0':cm(d)>=100?fmt(d,2):cm(d),S.holed?'':cm(d)>=100?'m':'cm','#ffd23f')}
+    const pc=!isFinite(p.path)?'#2fbf6b':Math.abs(p.path)<1.5?'#2fbf6b':Math.abs(p.path)<3?'#ffd23f':'#ff6b5a';
+    const bk=isFinite(p.back)&&p.back>0?p.back:null;
+    tl=t(L('Cabeza','Head'),fmt(p.speed,2),L('m/s swing','m/s stroke'))+t(L('Bola','Ball'),fmt(LL.v0,2),L('m/s salida','m/s launch'))+
+       t(L('Cara','Face'),sgn(p.face)+'°',Math.abs(p.face)<.25?L('cuadrada','square'):p.face>0?L('cerrada','closed'):L('abierta','open'),fc)+
+       t('Path',isFinite(p.path)?sgn(p.path)+'°':'–',!isFinite(p.path)?'':Math.abs(p.path)<.5?L('recto','straight'):p.path>0?L('afuera→adentro','out→in'):L('adentro→afuera','in→out'),pc)+
+       t('Tempo',fmt(p.tempo)+':1',p.backMs?fmt(p.backMs/1000,2)+' / '+fmt(p.downMs/1000,2)+' s':'ideal 2:1',tc)+
+       t('Backswing',bk?Math.round(bk)+'°':'–',bk?'≈ '+Math.round(1.1*bk*Math.PI/180*100)+' cm '+L('atrás','back'):'')+
+       t(L('Rodó','Rolled'),fmt(rolled,2),'m')+t(L('Al hoyo','To hole'),S.holed?'0':cm(d)>=100?fmt(d,2):cm(d),S.holed?'':cm(d)>=100?'m':'cm','#ffd23f')}
   const k=hh+cc+hi+tl;if(k===hudKey)return;hudKey=k;tilesEl.hidden=!tl;tilesEl.innerHTML=tl;
   hud.hidden=!hh;hud.innerHTML=hh;center.innerHTML=cc;hint2.textContent=hi;
 }
@@ -699,18 +755,20 @@ function updateHud(){
 // ---------- Panel ----------
 const panel=document.getElementById('panel');
 function connBlock(){
-  const t={off:'M5 sin conectar',wait:'Conectando…',on:'M5 conectado'}[S.conn];
+  const t={off:L('M5 sin conectar','M5 not connected'),wait:L('Conectando…','Connecting…'),on:L('M5 conectado','M5 connected')}[S.conn];
   return `<div class="row"><span class="pill"><i class="dot ${S.conn}"></i>${t}${S.conn==='on'&&S.bat!=null?` · ${S.bat}%`:''}</span>
-    ${S.conn==='on'?'':`<button class="btn" data-a="connect">Conectar</button>`}</div>`;
+    ${S.conn==='on'?'':`<button class="btn" data-a="connect">${L('Conectar','Connect')}</button>`}</div>`;
+}
+function missBlock(){
+  const m=missInfo();if(!m||m.res==='holed'||m.res==='water')return'';
+  const a=Math.abs(m.along),sd=Math.abs(m.side);
+  const lg=a<0.05?L('a la altura del hoyo','pin-high'):`${a<1?cm(a)+' cm':fmt(a,2)+' m'} ${m.along>0?L('pasada','long'):L('corta','short')}`;
+  const lt=sd<0.03?L('en la línea','on line'):`${cm(m.side)} cm ${m.side>0?L('a la izquierda','left'):L('a la derecha','right')}`;
+  const br=Math.abs(m.peak)>=0.05?L(` La bola se abrió hasta ${cm(m.peak)} cm a la ${m.peak>0?'izquierda':'derecha'} de la línea recta, a ${fmt(m.pk,1)} m de la salida.`,` Max break: ${cm(m.peak)} cm ${m.peak>0?'left':'right'} of the straight line, ${fmt(m.pk,1)} m from the start.`):'';
+  return `<div class="hint">${L('Quedó','Finished')} <b>${lg}</b>, <b>${lt}</b>.${br}</div>`;
 }
 function lastBlock(){
-  const L=S.last;if(!L)return'';if(S.anim)return`<div class="res num">Rodando…</div>`;
-  const {p}=L,face=Math.abs(p.face)<0.25?'cuadrada':p.face>0?'cerrada':'abierta';
-  return `<div class="lbl">Último putt${p.fake?' · de prueba':''}</div><div class="grid">
-     <div><div class="num">${sgn(p.face)}°</div><small>Cara ${face}</small></div>
-     <div><div class="num">${isFinite(p.path)?sgn(p.path)+'°':'–'}</div><small>Path</small></div>
-     <div><div class="num">${fmt(p.tempo)}:1</div><small>Tempo (ideal 2:1)</small></div>
-     <div><div class="num">${fmt(L.v0,2)}</div><small>Bola m/s</small></div></div>`;
+  return S.last&&S.anim&&!S.anim.replay?`<div class="res num">${L('Rodando…','Rolling…')}</div>`:'';
 }
 function cardBlock(){
   const R=S.round;if(!R)return'';const c=COURSES[S.ci];
@@ -718,52 +776,54 @@ function cardBlock(){
   return `<table class="card"><tr>${R.list.map(hi=>`<th>${c.holes[hi].n}</th>`).join('')}<th>Tot</th></tr><tr>${cells}<td>${R.card.reduce((a,b)=>a+(b||0),0)}</td></tr></table>`;
 }
 function startBtns(){
-  return `<div class="lbl">Desde dónde</div><div class="btns">${[['cerca','Cerca'],['media','Media'],['lejos','Lejos'],['azar','Al azar']]
+  return `<div class="lbl">${L('Desde dónde','Putt from')}</div><div class="btns">${[['cerca',L('Cerca','Short')],['media',L('Media','Medium')],['lejos',L('Lejos','Long')],['azar',L('Al azar','Random')]]
     .map(([k,t])=>`<button class="btn ghost ${S.start===k?'sel':''}" data-a="start" data-k="${k}">${t}</button>`).join('')}</div>`;
 }
 function render(){
   let h=connBlock()+'<div class="sep"></div>';
   const c=COURSES[S.ci];
   if(S.mode==='menu'){
-    h+=`<div><div class="lbl">Campo</div><div class="btns col">${COURSES.map((x,i)=>`<button class="btn ghost ${i===S.ci?'sel':''}" data-a="course" data-k="${i}">${x.name} · ${x.holes.length} hoyos</button>`).join('')}</div></div>
-     <div><div class="lbl">Ronda (2 putts por hoyo es par)</div><div class="btns">${c.holes.length>9?`<button class="btn" data-a="round" data-k="0">Hoyos 1–9</button><button class="btn" data-a="round" data-k="9">Hoyos 10–18</button>`:`<button class="btn" data-a="round" data-k="0">9 hoyos</button>`}</div></div>
-     <div><div class="lbl">Un hoyo</div><div class="holes">${c.holes.map((x,i)=>`<button class="hb" data-a="hole" data-k="${i}">${x.n}</button>`).join('')}</div></div>
+    h+=`<div><div class="lbl">${L('Campo','Course')}</div>${[[L('EE. UU. · caídas reales (LiDAR)','USA · real slopes (LiDAR)'),x=>x.id],[L('España · caídas inventadas','Spain · simulated slopes'),x=>!x.id]].map(([t,f])=>`<div class="sub">${t}</div><div class="btns cg">${COURSES.map((x,i)=>f(x)?`<button class="btn ghost ${i===S.ci?'sel':''}" data-a="course" data-k="${i}">${x.name}<small>${x.holes.length} ${L('hoyos','holes')}</small></button>`:'').join('')}</div>`).join('')}</div>
+     <div><div class="lbl">${L('Ronda (2 putts por hoyo es par)','Round (2 putts per hole is par)')}</div><div class="btns">${c.holes.length>9?`<button class="btn" data-a="round" data-k="0">${L('Hoyos','Holes')} 1–9</button><button class="btn" data-a="round" data-k="9">${L('Hoyos','Holes')} 10–18</button>`:`<button class="btn" data-a="round" data-k="0">9 ${L('hoyos','holes')}</button>`}</div></div>
+     <div><div class="lbl">${L('Un hoyo','Single hole')}</div><div class="holes">${c.holes.map((x,i)=>`<button class="hb" data-a="hole" data-k="${i}">${x.n}</button>`).join('')}</div></div>
      ${startBtns()}
-     <div class="btns"><button class="btn ghost" data-a="calib">Calibrar con mi alfombra</button></div>
-     <div class="hint">1. Prendé el M5 en el grip y tocá Conectar (cerrá Golf MOVIL en el móvil). 2. Calibrá una vez. 3. Pateá en la alfombra: la bola rueda en el hoyo real.</div>`;
+     <div class="btns"><button class="btn ghost" data-a="calib">${L('Calibrar con mi alfombra','Calibrate on my mat')}</button></div>
+     <div class="hint">${L('1. Prendé el M5 en el grip y tocá Conectar (cerrá Golf MOVIL en el móvil). 2. Calibrá una vez. 3. Pateá en la alfombra: la bola rueda en el hoyo real.','1. Turn on the M5 on the grip and tap Connect (close Golf MOVIL on the phone). 2. Calibrate once. 3. Putt on your mat: the ball rolls on the real hole.')}</div>`;
   }else if(S.mode==='pick'){
-    h+=`<div><div class="lbl">${c.name}</div><div class="big num">Hoyo ${S.hole.n}</div></div>${startBtns()}
-     <div class="hint">O tocá el green.</div>
-     <button class="btn" data-a="go">¡A patear! · ${fmt(len(S.ball))} m</button>`;
+    h+=`<div><div class="lbl">${c.name}</div><div class="big num">${L('Hoyo','Hole')} ${S.hole.n}</div></div>${startBtns()}
+     <div class="hint">${L('O tocá el green.','Or tap the green.')}</div>
+     <button class="btn" data-a="go">${L('¡A patear!','Putt!')} · ${fmt(len(S.ball))} m</button>`;
   }else if(S.mode==='play'){
     const d=len(S.ball);
-    h+=`<div class="row"><div><div class="lbl">Hoyo ${S.hole.n}</div><div class="big num">${S.holed?'✓':fmt(d,d<3?2:1)+' m'}</div></div>
+    h+=`<div class="row"><div><div class="lbl">${L('Hoyo','Hole')} ${S.hole.n}</div><div class="big num">${S.holed?'✓':fmt(d,d<3?2:1)+' m'}</div></div>
         <div style="text-align:right"><div class="lbl">Putts</div><div class="big num">${S.putts}</div></div></div>
-      ${S.holed?'':`<div><div class="lbl">Apuntar</div><div class="stepper"><button data-a="aimL" aria-label="Más a la izquierda">◀</button><span class="num">${S.aim===0?'al hoyo':(S.aim>0?fmt(S.aim,1)+'° izq':fmt(-S.aim,1)+'° der')}</span><button data-a="aimR" aria-label="Más a la derecha">▶</button></div></div>`}
-      <div class="btns"><button class="btn ghost ${S.read?'sel':''}" data-a="read">Lectura ${S.read?'sí':'no'}</button>${S.readSol?`<button class="btn ghost" data-a="useRead">Apuntar así</button>`:''}</div>
-      ${S.readSol?`<div class="hint">Apuntá <b>${cm(S.readSol.side)<2?'al centro':cm(S.readSol.side)+' cm a la '+(S.readSol.side>0?'izquierda':'derecha')}</b> del hoyo, con fuerza para <b>${fmt(S.readSol.flat,1)} m</b> en plano.</div>`:''}
+      ${S.holed?'':`<div><div class="lbl">${L('Apuntar','Aim')}</div><div class="stepper"><button data-a="aimL" aria-label="${L('Más a la izquierda','More left')}">◀</button><span class="num">${S.aim===0?L('al hoyo','at the hole'):(S.aim>0?fmt(S.aim,1)+'° '+L('izq','left'):fmt(-S.aim,1)+'° '+L('der','right'))}</span><button data-a="aimR" aria-label="${L('Más a la derecha','More right')}">▶</button></div></div>`}
+      <div class="btns"><button class="btn ghost ${S.read?'sel':''}" data-a="read">${L('Lectura','Read')} ${S.read?L('sí','on'):L('no','off')}</button>${S.readSol?`<button class="btn ghost" data-a="useRead">${L('Apuntar así','Use this aim')}</button>`:''}</div>
+      ${S.readSol?`<div class="hint">${L('Apuntá','Aim')} <b>${cm(S.readSol.side)<2?L('al centro','at the center'):cm(S.readSol.side)+' cm '+(S.readSol.side>0?L('a la izquierda','left'):L('a la derecha','right'))}</b> ${L('del hoyo, con fuerza para','of the hole, with pace for')} <b>${fmt(S.readSol.flat,1)} m</b> ${L('en plano','on flat')}.</div>`:''}
+      ${S.last&&!(S.anim&&!S.anim.replay)?`<div><div class="lbl">${L('Ver el putt','Review the putt')}</div><div class="btns"><button class="btn ghost" data-a="replay">↻ ${L('Repetir','Replay')}</button><button class="btn ghost ${S.view==='top'?'sel':''}" data-a="vtop">${L('Desde arriba','Top view')}</button><button class="btn ghost ${S.view==='line'?'sel':''}" data-a="vline">${L('Desde atrás','Behind view')}</button></div>${missBlock()}</div>`:''}
       ${cardBlock()}${lastBlock()}
-      ${S.round?'':`<div class="btns"><button class="btn ghost" data-a="again">Otra vez</button></div>`}`;
+      ${S.round?'':`<div class="btns"><button class="btn ghost" data-a="again">${L('Otra vez','Again')}</button></div>`}`;
   }else if(S.mode==='calib'){
     const P=S.calibPending;
-    h+=`<div><div class="lbl">Calibrar</div><div class="mid num">Tu alfombra</div></div>
-      <div class="hint">Pegá un putt de verdad, con bola. Medí con una cinta cuánto rodó y ponelo acá. Con 3 putts alcanza.</div>
-      <div class="stepper"><button data-a="cminus" aria-label="Menos">−</button><span class="num">${fmt(S.calibMeters,1)} m</span><button data-a="cplus" aria-label="Más">+</button></div>
-      ${P?`<button class="btn" data-a="csave">Guardar: rodó ${fmt(S.calibMeters,1)} m</button>`:`<div class="res num">Esperando putt…</div>`}
-      <div class="hint">Putts guardados: <b>${S.calib.length}</b> · factor ${fmt(S.k,2)}</div>
-      ${S.calib.length?`<button class="btn ghost" data-a="creset">Borrar calibración</button>`:''}`;
+    h+=`<div><div class="lbl">${L('Calibrar','Calibrate')}</div><div class="mid num">${L('Tu alfombra','Your mat')}</div></div>
+      <div class="hint">${L('Pegá un putt de verdad, con bola. Medí con una cinta cuánto rodó y ponelo acá. Con 3 putts alcanza.','Hit a real putt with a ball. Measure how far it rolled with a tape and enter it here. 3 putts are enough.')}</div>
+      <div class="stepper"><button data-a="cminus" aria-label="${L('Menos','Less')}">−</button><span class="num">${fmt(S.calibMeters,1)} m</span><button data-a="cplus" aria-label="${L('Más','More')}">+</button></div>
+      ${P?`<button class="btn" data-a="csave">${L('Guardar: rodó','Save: rolled')} ${fmt(S.calibMeters,1)} m</button>`:`<div class="res num">${L('Esperando putt…','Waiting for a putt…')}</div>`}
+      <div class="hint">${L('Putts guardados','Saved putts')}: <b>${S.calib.length}</b> · factor ${fmt(S.k,2)}</div>
+      ${S.calib.length?`<button class="btn ghost" data-a="creset">${L('Borrar calibración','Clear calibration')}</button>`:''}`;
   }else if(S.mode==='card'){
-    h+=`<div><div class="lbl">${c.name}</div><div class="big num">Tarjeta</div></div>${cardBlock()}
-      <button class="btn" data-a="round" data-k="${S.round.list[0]}">Jugar de nuevo</button>`;
+    h+=`<div><div class="lbl">${c.name}</div><div class="big num">${L('Tarjeta','Scorecard')}</div></div>${cardBlock()}
+      <button class="btn" data-a="round" data-k="${S.round.list[0]}">${L('Jugar de nuevo','Play again')}</button>`;
   }
-  if(S.mode!=='menu')h+=`<div class="btns"><button class="btn ghost" data-a="menu">Menú</button></div>`;
-  h+=`<div class="sep" style="margin-top:auto"></div><div class="btns"><button class="btn ghost" data-a="fake">Putt de prueba</button>
-     <button class="btn ghost" data-a="slopes">Caídas ${S.slopes?'sí':'no'}</button>
-     <button class="btn ghost" data-a="gimme">Dadas ${S.gimme?'sí':'no'}</button>
-     <button class="btn ghost" data-a="lefty">${S.lefty?'Zurda':'Diestra'}</button>
-     <button class="btn ghost" data-a="sound">Sonido ${S.sound?'sí':'no'}</button>
-     <button class="btn ghost" data-a="full">Pantalla completa</button></div>
-     <div class="hint">Teclado: P putt de prueba · ◀ ▶ apuntar · F pantalla completa</div>`;
+  if(S.mode!=='menu')h+=`<div class="btns"><button class="btn ghost" data-a="menu">${L('Menú','Menu')}</button></div>`;
+  h+=`<div class="sep" style="margin-top:auto"></div><div class="btns"><button class="btn ghost" data-a="fake">${L('Putt de prueba','Test putt')}</button>
+     <button class="btn ghost" data-a="slopes">${L('Caídas','Slopes')} ${S.slopes?L('sí','on'):L('no','off')}</button>
+     <button class="btn ghost" data-a="gimme">${L('Dadas','Gimmes')} ${S.gimme?L('sí','on'):L('no','off')}</button>
+     <button class="btn ghost" data-a="lefty">${S.lefty?L('Zurda','Left-handed'):L('Diestra','Right-handed')}</button>
+     <button class="btn ghost" data-a="sound">${L('Sonido','Sound')} ${S.sound?L('sí','on'):L('no','off')}</button>
+     <button class="btn ghost" data-a="full">${L('Pantalla completa','Fullscreen')}</button>
+     <button class="btn ghost" data-a="lang">${L('English','Español')}</button></div>
+     <div class="hint">${L('Teclado: P putt de prueba · ◀ ▶ apuntar · R repetir · V vistas · F pantalla completa','Keys: P test putt · ◀ ▶ aim · R replay · V views · F fullscreen')}</div>`;
   panel.innerHTML=h;
 }
 function menuHole(){S.hole=loadHole(S.ci,0);placeBall('media');buildHole();snapCam=true}
@@ -775,7 +835,7 @@ panel.addEventListener('click',e=>{
     hole:()=>{S.round=null;startHole(+k,false)},
     start:()=>{S.start=k;store.set('start',k);if(S.mode==='pick'){placeBall(k);S.lie=lieAt(S.ball)}render()},
     go:()=>{S.mode='play';snapCam=true;render()},
-    again:()=>startHole(S.hi,false),
+    again:()=>startHole(S.hi,false),replay,vtop:()=>setView('top'),vline:()=>setView('line'),
     menu:()=>{S.mode='menu';S.round=null;S.anim=null;render()},
     calib:()=>{S.mode='calib';S.calibPending=null;render()},
     read:()=>{S.read=!S.read;S.readSol=S.read&&!S.holed&&!S.anim?solveRead():null;render()},
@@ -787,14 +847,30 @@ panel.addEventListener('click',e=>{
     slopes:()=>{if(S.anim)return;S.slopes=!S.slopes;store.set('slopes',S.slopes);if(S.hole){const t=S.trails;S.hole=loadHole(S.ci,S.hi);buildHole()}render()},
     gimme:()=>{S.gimme=!S.gimme;store.set('gimme',S.gimme);render()},
     lefty:()=>{S.lefty=!S.lefty;store.set('lefty',S.lefty);send('LEFTY '+(S.lefty?1:0)).catch(()=>{});render()},
+    lang:()=>{S.lang=S.lang==='en'?'es':'en';store.set('lang',S.lang);document.documentElement.lang=S.lang;hudKey='';render()},
     sound:()=>{S.sound=!S.sound;store.set('sound',S.sound);render()}};
   act[a]?.();
 });
+function replay(){
+  const LL=S.last;if(!LL||S.mode!=='play'||(S.anim&&!S.anim.replay))return;
+  const tr=trailGroup.children[trailGroup.children.length-1],T=LL.sim.pts[LL.sim.pts.length-1][2];
+  S.view=null;S.chase=null;S.anim={sim:LL.sim,t0:performance.now(),speed:T>7?T/7:1,trail:tr,replay:true};render();
+}
+function setView(v){if(S.mode!=='play'||!S.last||(S.anim&&!S.anim.replay))return;if(S.anim)S.anim=null;S.view=S.view===v?null:v;render()}
+/** Cómo fue el putt: largo/corto y a qué lado de la línea al hoyo quedó. */
+function missInfo(){
+  const LL=S.last;if(!LL)return null;const f=nrm([-LL.from[0],-LL.from[1]]),e=LL.sim.end,lr=[-f[1],f[0]];
+  const along=-(e[0]*f[0]+e[1]*f[1]),side=e[0]*lr[0]+e[1]*lr[1];   // along>0 pasada; side>0 a la izquierda
+  let peak=0,pk=null;for(const q of LL.sim.pts){const t=(q[0]-LL.from[0])*f[0]+(q[1]-LL.from[1])*f[1],o=(q[0]-LL.from[0])*lr[0]+(q[1]-LL.from[1])*lr[1];if(Math.abs(o)>Math.abs(peak)){peak=o;pk=t}}
+  return {along,side,peak,pk,res:LL.sim.res};
+}
 function aim(d){if(S.mode!=='play'||S.anim||S.holed)return;S.aim=Math.max(-15,Math.min(15,+(S.aim+d).toFixed(1)));render()}
 function full(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()}
 addEventListener('keydown',e=>{
   if(e.key==='p'||e.key==='P')fakePutt();
   else if(e.key==='f'||e.key==='F')full();
+  else if(e.key==='r'||e.key==='R')replay();
+  else if(e.key==='v'||e.key==='V')setView(S.view==='top'?'line':S.view==='line'?null:'top');
   else if(e.key==='ArrowLeft'){aim(0.5);e.preventDefault()}
   else if(e.key==='ArrowRight'){aim(-0.5);e.preventDefault()}
 });
@@ -804,7 +880,7 @@ const toastEl=document.getElementById('toast');let tt;
 function toast(t,sub){toastEl.innerHTML=t+(sub?`<small>${sub}</small>`:'');toastEl.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>toastEl.classList.remove('on'),2200)}
 let ac;function beep(f,d){if(!S.sound)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.2,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
 
-try{await loadAssets()}catch(e){document.getElementById('loading').textContent='No se pudieron cargar las imágenes';throw e}
+try{await loadAssets()}catch(e){document.getElementById('loading').textContent=L('No se pudieron cargar las imágenes','Could not load the images');throw e}
 menuHole();render();
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);
