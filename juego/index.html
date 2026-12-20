@@ -165,7 +165,7 @@ function loadHole(ci,hi){
     const p=[x,y];let v=greenH(x,y);
     if(!inside(p,fringe)){
       const d=edgeDist(p,fringe),w=smooth(0,14,d);
-      v+=w*(0.55*Math.sin(x*0.08+ph[0])*Math.cos(y*0.07+ph[1])+0.25*Math.sin((x-y)*0.13+ph[2]))+0.12*smooth(0,3,d);
+      v+=w*(0.12*Math.sin(x*0.08+ph[0])*Math.cos(y*0.07+ph[1]));
     }
     for(const b of bunkers){
       if(Math.abs(x-b[0][0])>40||Math.abs(y-b[0][1])>40)continue;
@@ -364,7 +364,7 @@ const W3=(x,y,h=0)=>new THREE.Vector3(x,h,-y);  // mundo 2D (x este, y norte) �
 // fondo: foto 360° de un campo de golf real (Poly Haven, CC0), sin perspectiva propia: sigue a la cámara
 const TEX={};
 const bgSphere=new THREE.Mesh(new THREE.SphereGeometry(900,96,48),new THREE.MeshBasicMaterial({side:THREE.BackSide,fog:false,toneMapped:false,depthWrite:false}));
-bgSphere.scale.x=-1;bgSphere.renderOrder=-10;scene.add(bgSphere);
+bgSphere.scale.x=-1;bgSphere.renderOrder=-10;scene.add(bgSphere);scene.background=new THREE.Color(0x4c5e2a);
 const SUN_U=0.6,SUN_V=0.654,VIEW_U=0.43;       // dónde está el sol en la foto y qué parte mirar
 const sunLight=new THREE.DirectionalLight(0xfff0dc,2.4);
 sunLight.castShadow=true;sunLight.shadow.mapSize.set(4096,4096);
@@ -401,17 +401,16 @@ function paintTexture(h,x0,y0,SIZE,T){
   const P=p=>[(p[0]-x0)*s,(y0+SIZE-p[1])*s];
   const poly=(pts)=>{g.beginPath();pts.forEach((p,i)=>{const q=P(p);i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])});g.closePath()};
   const stripes=(dir,w,col)=>{const px=[dir[1],-dir[0]];g.fillStyle=col;for(let u=-120;u<120;u+=2*w){poly([[px[0]*u+dir[0]*-150,px[1]*u+dir[1]*-150],[px[0]*u+dir[0]*150,px[1]*u+dir[1]*150],[px[0]*(u+w)+dir[0]*150,px[1]*(u+w)+dir[1]*150],[px[0]*(u+w)+dir[0]*-150,px[1]*(u+w)+dir[1]*-150]]);g.fill()}};
-  g.fillStyle='#3f5f24';g.fillRect(0,0,T,T);
+  g.fillStyle='#46552a';g.fillRect(0,0,T,T);
   // manchas del rough
   const r=mulberry(h.n*7);for(let i=0;i<900;i++){const q=[x0+r()*SIZE,y0+r()*SIZE],p=P(q);g.fillStyle=`rgba(${r()<.5?'20,50,10':'120,150,60'},${.05+r()*.06})`;g.beginPath();g.arc(p[0],p[1],(1+r()*4)*s,0,7);g.fill()}
   // fairway de entrada
   const fr=[h.from[1],-h.from[0]],fw=[];
   for(const [d,w] of [[-1,8],[6,10],[25,14],[80,17]])fw.push([h.from[0]*d+fr[0]*w,h.from[1]*d+fr[1]*w]);
   for(const [d,w] of [[80,-17],[25,-14],[6,-10],[-1,-8]])fw.push([h.from[0]*d+fr[0]*w,h.from[1]*d+fr[1]*w]);
-  g.save();poly(fw);g.fillStyle='#467a2c';g.fill();g.clip();stripes(h.from,5,'rgba(255,255,255,.06)');g.restore();
   // antegreen y green
-  g.save();poly(h.fringe);g.fillStyle='#3f7a29';g.fill();g.restore();
-  g.save();poly(h.green);g.fillStyle='#46862c';g.fill();g.clip();stripes(fr,1.6,'rgba(255,255,255,.06)');stripes(h.from,1.6,'rgba(0,0,0,.03)');g.restore();
+  g.save();poly(h.fringe);g.fillStyle='#3d6c27';g.fill();g.restore();
+  g.save();poly(h.green);g.fillStyle='#43792b';g.fill();g.clip();stripes(fr,1.6,'rgba(255,255,255,.06)');stripes(h.from,1.6,'rgba(0,0,0,.03)');g.restore();
   poly(h.green);g.strokeStyle='rgba(30,70,20,.35)';g.lineWidth=0.08*s;g.stroke();
   // bunkers y agua
   for(const b of h.bunkers){poly(b);g.fillStyle='#e9d9ad';g.fill();g.save();g.clip();g.strokeStyle='rgba(150,120,70,.5)';g.lineWidth=0.5*s;poly(b);g.stroke();
@@ -423,7 +422,7 @@ function paintTexture(h,x0,y0,SIZE,T){
   const MS=2048,mc=document.createElement('canvas');mc.width=mc.height=MS;const mg=mc.getContext('2d'),ms=MS/SIZE;
   const mpoly=pts=>{mg.beginPath();pts.forEach((p,i)=>{const x=(p[0]-x0)*ms,y=(y0+SIZE-p[1])*ms;i?mg.lineTo(x,y):mg.moveTo(x,y)});mg.closePath()};
   mg.fillStyle='#000';mg.fillRect(0,0,MS,MS);mg.globalCompositeOperation='lighter';mg.filter=`blur(${Math.max(1,0.2*ms)}px)`;
-  mg.fillStyle='#0000ff';mpoly(fw);mg.fill();mpoly(h.fringe);mg.fill();
+  mg.fillStyle='#0000ff';mpoly(h.fringe);mg.fill();
   mg.filter=`blur(${Math.max(1,0.12*ms)}px)`;mg.fillStyle='#ff0000';mpoly(h.green);mg.fill();
   mg.fillStyle='#00ff00';for(const b of h.bunkers){mpoly(b);mg.fill()}
   const mt=new THREE.CanvasTexture(mc);
@@ -435,23 +434,24 @@ function buildHole(){
   const cxm=(h.box[0]+h.box[2])/2,cym=(h.box[1]+h.box[3])/2,SIZE=150,N=260;
   const x0=cxm-SIZE/2,y0=cym-SIZE/2;
   // terreno con el relieve de las caídas
-  const pos=new Float32Array((N+1)*(N+1)*3),uv=new Float32Array((N+1)*(N+1)*2),sl=new Float32Array((N+1)*(N+1)),idx=[];
+  const pos=new Float32Array((N+1)*(N+1)*3),uv=new Float32Array((N+1)*(N+1)*2),sl=new Float32Array((N+1)*(N+1)),fa=new Float32Array((N+1)*(N+1)),idx=[];
   for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){
     const x=x0+i/N*SIZE,y=y0+j/N*SIZE,k=j*(N+1)+i;
     pos[k*3]=x;pos[k*3+1]=h.heightAt(x,y);pos[k*3+2]=-y;uv[k*2]=i/N;uv[k*2+1]=j/N;sl[k]=len(h.grad(x,y));
+    {const p=[x,y];const d=inside(p,h.fringe)?0:edgeDist(p,h.fringe);fa[k]=1-smooth(3,16,d)}
   }
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const a=j*(N+1)+i,b=a+1,c=a+N+1,d=c+1;idx.push(a,b,c,b,d,c)}
-  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));geo.setAttribute('aSlope',new THREE.BufferAttribute(sl,1));geo.setIndex(idx);geo.computeVertexNormals();
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));geo.setAttribute('aSlope',new THREE.BufferAttribute(sl,1));geo.setAttribute('aFade',new THREE.BufferAttribute(fa,1));geo.setIndex(idx);geo.computeVertexNormals();
   const T=Math.min(4096,renderer.capabilities.maxTextureSize);
   const [mapT,maskT]=paintTexture(h,x0,y0,SIZE,T);
   const gn=TEX.gn.clone();gn.repeat.set(SIZE/1.9,SIZE/1.9);gn.needsUpdate=true;
   const mat=new THREE.MeshStandardMaterial({map:mapT,roughness:0.95,metalness:0,normalMap:gn,normalScale:new THREE.Vector2(0.55,0.55),transparent:true});
   mat.onBeforeCompile=sh=>{
     mat.userData.sh=sh;
-    Object.assign(sh.uniforms,{gD:{value:TEX.gd},sD:{value:TEX.sd},mask:{value:maskT},heat:{value:S.slopes?1:0},grid:{value:gridU},ctr:{value:new THREE.Vector2(cxm,-cym)}});
-    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float aSlope;varying float vSlope;varying vec3 vW;')
-      .replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvSlope=aSlope;vW=(modelMatrix*vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D gD,sD,mask;uniform float heat;uniform vec2 grid,ctr;varying float vSlope;varying vec3 vW;\n'+
+    Object.assign(sh.uniforms,{gD:{value:TEX.gd},sD:{value:TEX.sd},mask:{value:maskT},heat:{value:S.slopes?1:0},fadeOn:{value:1},grid:{value:gridU},ctr:{value:new THREE.Vector2(cxm,-cym)}});
+    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float aSlope,aFade;varying float vSlope,vFade;varying vec3 vW;')
+      .replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvSlope=aSlope;vFade=aFade;vW=(modelMatrix*vec4(transformed,1.0)).xyz;');
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D gD,sD,mask;uniform float heat,fadeOn;uniform vec2 grid,ctr;varying float vSlope,vFade;varying vec3 vW;\n'+
       'vec3 ramp(float s){s=clamp(s/0.03,0.,1.);return s<.33?mix(vec3(.15,.45,1.),vec3(.1,.9,.45),s/.33):s<.66?mix(vec3(.1,.9,.45),vec3(1.,.85,.1),(s-.33)/.33):mix(vec3(1.,.85,.1),vec3(1.,.2,.1),(s-.66)/.34);}')
       .replace('#include <map_fragment>',`#include <map_fragment>
         vec3 mk=texture2D(mask,vMapUv).rgb;vec2 w=vW.xz;
@@ -465,7 +465,7 @@ function buildHole(){
         vec2 gq=vW.xz;vec2 gd2=abs(fract(gq-.5)-.5)/fwidth(gq);float ln=1.-min(min(gd2.x,gd2.y),1.);
         float fade=1.-smoothstep(25.,70.,length(vW-cameraPosition));
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.25,.75),ln*m*.7*grid.x*fade);
-        diffuseColor.a=1.-smoothstep(40.,68.,length(vW.xz-ctr));`);
+        diffuseColor.a=mix(1.,vFade*vFade*(3.-2.*vFade),fadeOn);`);
   };
   terrain=new THREE.Mesh(geo,mat);terrain.receiveShadow=true;holeGroup.add(terrain);
   // agua
@@ -530,7 +530,7 @@ function camTarget(now){
   const h=S.hole;
   if(!h||S.mode==='menu'||S.mode==='card'||S.mode==='calib'){
     const a=now/1000*0.06,hz=h?h.heightAt(0,0):0;
-    return [new THREE.Vector3(Math.cos(a)*17,hz+5.5,Math.sin(a)*17),new THREE.Vector3(0,hz+0.3,0)];
+    return [new THREE.Vector3(Math.cos(a)*9,hz+1.6,Math.sin(a)*9),new THREE.Vector3(0,hz+0.5,0)];
   }
   const cxm=(h.box[0]+h.box[2])/2,cym=(h.box[1]+h.box[3])/2;
   if(S.mode==='pick'){
@@ -589,7 +589,8 @@ function frame(now){
     for(let i=0;i<dotData.length;i++){const d=dotData[i],ph=(now/1700+d.o)%1,x=d.x+d.dx*0.45*ph,y=d.y+d.dy*0.45*ph,s=0.03*big*Math.sin(Math.PI*ph);
       m4.compose(v3.set(x,h.heightAt(x,y)+0.004,-y),q4.identity(),s3.set(s,s,s));slopeDots.setMatrixAt(i,m4)}
     slopeDots.instanceMatrix.needsUpdate=true;
-    {const sh=terrain.material.userData.sh;if(sh)sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick')?1:0}slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&S.read));
+    {const sh=terrain.material.userData.sh;if(sh){sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick')?1:0;sh.uniforms.fadeOn.value=S.mode==='pick'?0:1}}
+    bgSphere.visible=S.mode!=='pick';slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&S.read));
     // puntos de apuntar
     let n=0;
     if(S.mode==='play'&&!S.anim&&!S.holed){
@@ -650,11 +651,11 @@ function drawMini(){
   const rc=canvas.getBoundingClientRect(),mr=mini.getBoundingClientRect();
   const x=mr.left-rc.left,y=rc.bottom-mr.bottom,w=mr.width,hgt=mr.height;
   const hid=[bgSphere,aimDots,readDots,slopeDots,marker].filter(o=>o&&o.visible);hid.forEach(o=>o.visible=false);
-  const gx=gridU.x;gridU.x=0;
+  const gx=gridU.x;gridU.x=0;const tsh=terrain.material.userData.sh;if(tsh)tsh.uniforms.fadeOn.value=0;
   renderer.setScissorTest(true);renderer.setScissor(x,y,w,hgt);renderer.setViewport(x,y,w,hgt);
   renderer.render(scene,miniCam);
   renderer.setScissorTest(false);renderer.setViewport(0,0,canvas.clientWidth,canvas.clientHeight);
-  gridU.x=gx;hid.forEach(o=>o.visible=true);
+  gridU.x=gx;if(tsh)tsh.uniforms.fadeOn.value=1;hid.forEach(o=>o.visible=true);
   // encima: trazos, hoyo y bola
   const v=new THREE.Vector3(),T=p=>{v.set(p[0],h.heightAt(p[0],p[1]),-p[1]).project(miniCam);return[(v.x+1)/2*W,(1-v.y)/2*H]};
   mx.clearRect(0,0,W,H);
