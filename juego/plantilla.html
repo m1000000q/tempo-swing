@@ -94,7 +94,7 @@ table.card td{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-siz
 </div>
 <script type="module">
 import * as THREE from 'three';
-import {Sky} from './lib/Sky.js';
+import {HDRLoader} from './lib/HDRLoader.js';
 const COURSES=/*COURSES*/;
 
 // ---------- Constantes ----------
@@ -355,42 +355,43 @@ const canvas=document.getElementById('gl');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
 renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=0.6;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=0.78;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(42,1,0.03,6000);
 const W3=(x,y,h=0)=>new THREE.Vector3(x,h,-y);  // mundo 2D (x este, y norte) → 3D
 
-// cielo, sol, luz ambiente del cielo
-const sky=new Sky();sky.scale.setScalar(4500);scene.add(sky);
-const sun=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(90-34),THREE.MathUtils.degToRad(205));
-Object.assign(sky.material.uniforms,{});
-sky.material.uniforms.turbidity.value=3.5;sky.material.uniforms.rayleigh.value=1.1;
-sky.material.uniforms.mieCoefficient.value=0.004;sky.material.uniforms.mieDirectionalG.value=0.8;
-sky.material.uniforms.sunPosition.value.copy(sun);
-{const pm=new THREE.PMREMGenerator(renderer),sc=new THREE.Scene(),sk=new Sky();sk.scale.setScalar(4500);
- for(const k of ['turbidity','rayleigh','mieCoefficient','mieDirectionalG'])sk.material.uniforms[k].value=sky.material.uniforms[k].value;
- sk.material.uniforms.sunPosition.value.copy(sun);sc.add(sk);scene.environment=pm.fromScene(sc).texture;}
-scene.fog=new THREE.Fog(0xb9cfd6,45,190);
-scene.add(new THREE.HemisphereLight(0xcfe6ff,0x35522a,0.55));
-const sunLight=new THREE.DirectionalLight(0xfff1dc,2.6);
-sunLight.castShadow=true;sunLight.shadow.mapSize.set(2048,2048);
-Object.assign(sunLight.shadow.camera,{left:-30,right:30,top:30,bottom:-30,near:1,far:200});
-sunLight.shadow.bias=-0.0004;sunLight.shadow.normalBias=0.02;
+// fondo: foto 360° de un campo de golf real (Poly Haven, CC0), sin perspectiva propia: sigue a la cámara
+const TEX={};
+const bgSphere=new THREE.Mesh(new THREE.SphereGeometry(900,96,48),new THREE.MeshBasicMaterial({side:THREE.BackSide,fog:false,toneMapped:false,depthWrite:false}));
+bgSphere.scale.x=-1;bgSphere.renderOrder=-10;scene.add(bgSphere);
+const SUN_U=0.6,SUN_V=0.654,VIEW_U=0.43;       // dónde está el sol en la foto y qué parte mirar
+const sunLight=new THREE.DirectionalLight(0xfff0dc,2.4);
+sunLight.castShadow=true;sunLight.shadow.mapSize.set(4096,4096);
+Object.assign(sunLight.shadow.camera,{left:-28,right:28,top:28,bottom:-28,near:1,far:260});
+sunLight.shadow.bias=-0.0003;sunLight.shadow.normalBias=0.03;
 scene.add(sunLight,sunLight.target);
-// suelo lejano
-const far=new THREE.Mesh(new THREE.CircleGeometry(900,48).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial({color:0x3d6f33,roughness:1}));
-far.position.y=-0.9;scene.add(far);
-
-// textura de detalle (pasto) que se repite cada metro y medio
-function noiseTex(n=256){
-  const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d'),im=g.createImageData(n,n),r=mulberry(3);
-  for(let i=0;i<n*n;i++){const v=150+r()*105;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}
-  g.putImageData(im,0,0);
-  for(let i=0;i<1800;i++){g.strokeStyle=`rgba(${r()<.5?255:60},${r()<.5?255:60},${r()<.5?255:60},.12)`;g.beginPath();const x=r()*n,y=r()*n;g.moveTo(x,y);g.lineTo(x+(r()-.5)*4,y-3-r()*6);g.stroke()}
-  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t;
+let sun=new THREE.Vector3(0,1,0);
+function orientWorld(view2d){                    // gira la foto para que el paisaje quede detrás del hoyo
+  const viewA=Math.atan2(view2d[1],view2d[0]);  // ángulo de la mirada en 3D (x, z=-y): atan2(-(-y)…) → ver abajo
+  const a3=Math.atan2(-view2d[1],view2d[0]);    // dirección en 3D: (x,0,-y)
+  const Rr=2*Math.PI*VIEW_U-a3;
+  bgSphere.rotation.y=Rr;
+  scene.environmentRotation.y=Rr+Math.PI;
+  const el=(SUN_V-0.5)*Math.PI,az=2*Math.PI*SUN_U-Rr;
+  sun=new THREE.Vector3(Math.cos(az)*Math.cos(el),Math.sin(el),Math.sin(az)*Math.cos(el));
 }
-const detailTex=noiseTex();
+async function loadAssets(){
+  const tl=new THREE.TextureLoader(),el=document.getElementById('loading');let n=0;const tot=6;
+  const step=()=>{n++;el.textContent=`Cargando… ${Math.round(n/tot*100)}%`};
+  const tex=(u,srgb,rep)=>new Promise((ok,ko)=>tl.load(u,t=>{if(srgb)t.colorSpace=THREE.SRGBColorSpace;if(rep){t.wrapS=t.wrapT=THREE.RepeatWrapping}t.anisotropy=renderer.capabilities.getMaxAnisotropy();step();ok(t)},undefined,ko));
+  const [bg,gd,gn,sd,turf,hdr]=await Promise.all([tex('tex/limpopo_bg.jpg',true),tex('tex/grass_d.jpg',true,true),tex('tex/grass_n.jpg',false,true),tex('tex/sand_d.jpg',true,true),tex('tex/turf_n.jpg',false,true),
+    new Promise((ok,ko)=>new HDRLoader().load('tex/limpopo_1k.hdr',t=>{step();ok(t)},undefined,ko))]);
+  bg.generateMipmaps=true;bgSphere.material.map=bg;bgSphere.material.needsUpdate=true;
+  hdr.mapping=THREE.EquirectangularReflectionMapping;
+  const pm=new THREE.PMREMGenerator(renderer);scene.environment=pm.fromEquirectangular(hdr).texture;scene.environmentIntensity=0.9;
+  Object.assign(TEX,{gd,gn,sd,turf});
+}
 const disc=new THREE.CircleGeometry(1,14).rotateX(-Math.PI/2);
 
 const gridU=new THREE.Vector2(1,1);
@@ -400,17 +401,17 @@ function paintTexture(h,x0,y0,SIZE,T){
   const P=p=>[(p[0]-x0)*s,(y0+SIZE-p[1])*s];
   const poly=(pts)=>{g.beginPath();pts.forEach((p,i)=>{const q=P(p);i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])});g.closePath()};
   const stripes=(dir,w,col)=>{const px=[dir[1],-dir[0]];g.fillStyle=col;for(let u=-120;u<120;u+=2*w){poly([[px[0]*u+dir[0]*-150,px[1]*u+dir[1]*-150],[px[0]*u+dir[0]*150,px[1]*u+dir[1]*150],[px[0]*(u+w)+dir[0]*150,px[1]*(u+w)+dir[1]*150],[px[0]*(u+w)+dir[0]*-150,px[1]*(u+w)+dir[1]*-150]]);g.fill()}};
-  g.fillStyle='#2f6427';g.fillRect(0,0,T,T);
+  g.fillStyle='#3f5f24';g.fillRect(0,0,T,T);
   // manchas del rough
   const r=mulberry(h.n*7);for(let i=0;i<900;i++){const q=[x0+r()*SIZE,y0+r()*SIZE],p=P(q);g.fillStyle=`rgba(${r()<.5?'20,50,10':'120,150,60'},${.05+r()*.06})`;g.beginPath();g.arc(p[0],p[1],(1+r()*4)*s,0,7);g.fill()}
   // fairway de entrada
   const fr=[h.from[1],-h.from[0]],fw=[];
   for(const [d,w] of [[-1,8],[6,10],[25,14],[80,17]])fw.push([h.from[0]*d+fr[0]*w,h.from[1]*d+fr[1]*w]);
   for(const [d,w] of [[80,-17],[25,-14],[6,-10],[-1,-8]])fw.push([h.from[0]*d+fr[0]*w,h.from[1]*d+fr[1]*w]);
-  g.save();poly(fw);g.fillStyle='#41853a';g.fill();g.clip();stripes(h.from,5,'rgba(255,255,255,.06)');g.restore();
+  g.save();poly(fw);g.fillStyle='#467a2c';g.fill();g.clip();stripes(h.from,5,'rgba(255,255,255,.06)');g.restore();
   // antegreen y green
-  g.save();poly(h.fringe);g.fillStyle='#3f8f3c';g.fill();g.restore();
-  g.save();poly(h.green);g.fillStyle='#4aa842';g.fill();g.clip();stripes(fr,1.6,'rgba(255,255,255,.06)');stripes(h.from,1.6,'rgba(0,0,0,.03)');g.restore();
+  g.save();poly(h.fringe);g.fillStyle='#3f7a29';g.fill();g.restore();
+  g.save();poly(h.green);g.fillStyle='#46862c';g.fill();g.clip();stripes(fr,1.6,'rgba(255,255,255,.06)');stripes(h.from,1.6,'rgba(0,0,0,.03)');g.restore();
   poly(h.green);g.strokeStyle='rgba(30,70,20,.35)';g.lineWidth=0.08*s;g.stroke();
   // bunkers y agua
   for(const b of h.bunkers){poly(b);g.fillStyle='#e9d9ad';g.fill();g.save();g.clip();g.strokeStyle='rgba(150,120,70,.5)';g.lineWidth=0.5*s;poly(b);g.stroke();
@@ -418,9 +419,13 @@ function paintTexture(h,x0,y0,SIZE,T){
   for(const w of h.waters){poly(w);g.fillStyle='#4b5d3a';g.fill()}
   const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=renderer.capabilities.getMaxAnisotropy();
   // máscara del green (para la cuadrícula y los colores de caída)
-  const mc=document.createElement('canvas');mc.width=mc.height=1024;const mg=mc.getContext('2d'),ms=1024/SIZE;
-  mg.fillStyle='#000';mg.fillRect(0,0,1024,1024);mg.filter=`blur(${Math.max(1,0.15*ms)}px)`;mg.fillStyle='#fff';mg.beginPath();
-  h.green.forEach((p,i)=>{const x=(p[0]-x0)*ms,y=(y0+SIZE-p[1])*ms;i?mg.lineTo(x,y):mg.moveTo(x,y)});mg.closePath();mg.fill();
+  // máscara: rojo = green, verde = bunker, azul = pasto corto (antegreen y fairway)
+  const MS=2048,mc=document.createElement('canvas');mc.width=mc.height=MS;const mg=mc.getContext('2d'),ms=MS/SIZE;
+  const mpoly=pts=>{mg.beginPath();pts.forEach((p,i)=>{const x=(p[0]-x0)*ms,y=(y0+SIZE-p[1])*ms;i?mg.lineTo(x,y):mg.moveTo(x,y)});mg.closePath()};
+  mg.fillStyle='#000';mg.fillRect(0,0,MS,MS);mg.globalCompositeOperation='lighter';mg.filter=`blur(${Math.max(1,0.2*ms)}px)`;
+  mg.fillStyle='#0000ff';mpoly(fw);mg.fill();mpoly(h.fringe);mg.fill();
+  mg.filter=`blur(${Math.max(1,0.12*ms)}px)`;mg.fillStyle='#ff0000';mpoly(h.green);mg.fill();
+  mg.fillStyle='#00ff00';for(const b of h.bunkers){mpoly(b);mg.fill()}
   const mt=new THREE.CanvasTexture(mc);
   return [t,mt];
 }
@@ -439,20 +444,28 @@ function buildHole(){
   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));geo.setAttribute('aSlope',new THREE.BufferAttribute(sl,1));geo.setIndex(idx);geo.computeVertexNormals();
   const T=Math.min(4096,renderer.capabilities.maxTextureSize);
   const [mapT,maskT]=paintTexture(h,x0,y0,SIZE,T);
-  const mat=new THREE.MeshStandardMaterial({map:mapT,roughness:0.92,metalness:0});
+  const gn=TEX.gn.clone();gn.repeat.set(SIZE/1.9,SIZE/1.9);gn.needsUpdate=true;
+  const mat=new THREE.MeshStandardMaterial({map:mapT,roughness:0.95,metalness:0,normalMap:gn,normalScale:new THREE.Vector2(0.55,0.55),transparent:true});
   mat.onBeforeCompile=sh=>{
-    Object.assign(sh.uniforms,{detail:{value:detailTex},rep:{value:SIZE/1.4},mask:{value:maskT},heat:{value:S.slopes?1:0},grid:{value:gridU}});
+    mat.userData.sh=sh;
+    Object.assign(sh.uniforms,{gD:{value:TEX.gd},sD:{value:TEX.sd},mask:{value:maskT},heat:{value:S.slopes?1:0},grid:{value:gridU},ctr:{value:new THREE.Vector2(cxm,-cym)}});
     sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float aSlope;varying float vSlope;varying vec3 vW;')
       .replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvSlope=aSlope;vW=(modelMatrix*vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D detail,mask;uniform float rep,heat;uniform vec2 grid;varying float vSlope;varying vec3 vW;\n'+
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D gD,sD,mask;uniform float heat;uniform vec2 grid,ctr;varying float vSlope;varying vec3 vW;\n'+
       'vec3 ramp(float s){s=clamp(s/0.03,0.,1.);return s<.33?mix(vec3(.15,.45,1.),vec3(.1,.9,.45),s/.33):s<.66?mix(vec3(.1,.9,.45),vec3(1.,.85,.1),(s-.33)/.33):mix(vec3(1.,.85,.1),vec3(1.,.2,.1),(s-.66)/.34);}')
       .replace('#include <map_fragment>',`#include <map_fragment>
-        diffuseColor.rgb*=0.82+0.36*texture2D(detail,vMapUv*rep).r;
-        float m=texture2D(mask,vMapUv).r;
+        vec3 mk=texture2D(mask,vMapUv).rgb;vec2 w=vW.xz;
+        float dc=texture2D(gD,w/1.9).r/0.2393, df=texture2D(gD,w/0.45+.37).r/0.2393, ds=texture2D(sD,w/1.3).r/0.1722;
+        float det=mix(dc,df,clamp(mk.b*.6+mk.r,0.,1.));
+        float amt=mix(mix(.9,.6,mk.b),.42,mk.r);
+        diffuseColor.rgb*=mix(1.,clamp(det,.25,2.2),amt);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.74,.62)*mix(1.,ds,.55),mk.g);
+        float m=mk.r;
         diffuseColor.rgb=mix(diffuseColor.rgb,mix(diffuseColor.rgb,ramp(vSlope)*.5,.08+.32*clamp(vSlope/.03,0.,1.)),m*heat*grid.y);
-        vec2 gq=vW.xz;vec2 gd=abs(fract(gq-.5)-.5)/fwidth(gq);float ln=1.-min(min(gd.x,gd.y),1.);
+        vec2 gq=vW.xz;vec2 gd2=abs(fract(gq-.5)-.5)/fwidth(gq);float ln=1.-min(min(gd2.x,gd2.y),1.);
         float fade=1.-smoothstep(25.,70.,length(vW-cameraPosition));
-        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.3,.85),ln*m*.75*grid.x*fade);`);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.25,.75),ln*m*.7*grid.x*fade);
+        diffuseColor.a=1.-smoothstep(40.,68.,length(vW.xz-ctr));`);
   };
   terrain=new THREE.Mesh(geo,mat);terrain.receiveShadow=true;holeGroup.add(terrain);
   // agua
@@ -473,30 +486,13 @@ function buildHole(){
   const pole=new THREE.Mesh(new THREE.CylinderGeometry(0.011,0.011,2.15,12),new THREE.MeshStandardMaterial({color:0xf5f5f5,roughness:.4}));
   pole.position.set(0,hz+1.075,0);pole.castShadow=true;holeGroup.add(pole);
   const fg=new THREE.PlaneGeometry(0.55,0.38,14,6);fg.translate(0.275,0,0);
-  flag=new THREE.Mesh(fg,new THREE.MeshStandardMaterial({color:0xffd23f,side:THREE.DoubleSide,roughness:.7}));
+  flag=new THREE.Mesh(fg,new THREE.MeshStandardMaterial({color:0xff4a1c,side:THREE.DoubleSide,roughness:.75}));
   flag.position.set(0.011,hz+1.95,0);flag.castShadow=true;flag.userData.base=fg.attributes.position.array.slice();holeGroup.add(flag);
   const poleTop=new THREE.Mesh(new THREE.SphereGeometry(0.018,12,8),pole.material);poleTop.position.set(0,hz+2.16,0);holeGroup.add(poleTop);
   // bola
   ballMesh=new THREE.Mesh(new THREE.SphereGeometry(BALL_DRAW,32,20),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.28,metalness:0,envMapIntensity:.6}));
   ballMesh.castShadow=true;holeGroup.add(ballMesh);
   marker=new THREE.Mesh(new THREE.RingGeometry(0.28,0.42,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffd23f,transparent:true,opacity:.95,depthWrite:false}));holeGroup.add(marker);
-  // árboles
-  const trunkM=new THREE.MeshStandardMaterial({color:0x5b4331,roughness:1});
-  const leafCols=[0x2f6a2c,0x3c7a31,0x2a5d28,0x4a8636,0x356f2e].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:.95,flatShading:true}));
-  const ico=new THREE.IcosahedronGeometry(1,1),cone=new THREE.ConeGeometry(1,1,8),trunkG=new THREE.CylinderGeometry(.18,.28,1,7);
-  const r=mulberry(h.n*31);
-  for(const t of h.trees){
-    const y=h.heightAt(t.p[0],t.p[1]),tg=new THREE.Group();tg.position.copy(W3(t.p[0],t.p[1],y));
-    const tr=new THREE.Mesh(trunkG,trunkM);tr.scale.set(t.w*.35,t.h*.45,t.w*.35);tr.position.y=t.h*.22;tr.castShadow=true;tg.add(tr);
-    const lm=leafCols[Math.floor(t.t*leafCols.length)];
-    if(t.k==='pine'){for(let i=0;i<3;i++){const c=new THREE.Mesh(cone,lm);c.scale.set(t.w*(.9-i*.22),t.h*.42,t.w*(.9-i*.22));c.position.y=t.h*(.42+i*.2);c.castShadow=true;tg.add(c)}}
-    else{for(let i=0;i<5;i++){const b=new THREE.Mesh(ico,lm);const s=t.w*(.55+r()*.35);b.scale.set(s,s*(.85+r()*.3),s);b.position.set((r()-.5)*t.w*.9,t.h*(.55+r()*.3),(r()-.5)*t.w*.9);b.rotation.set(r()*3,r()*3,r()*3);b.castShadow=true;tg.add(b)}}
-    holeGroup.add(tg);
-  }
-  // árboles del fondo, solo siluetas
-  const bgM=new THREE.MeshStandardMaterial({color:0x2c5a2c,roughness:1,flatShading:true});
-  for(let i=0;i<90;i++){const a=r()*Math.PI*2,rr=95+r()*60,p=[cxm+rr*Math.cos(a),cym+rr*Math.sin(a)];
-    const b=new THREE.Mesh(ico,bgM),s=5+r()*6;b.scale.set(s,s*1.3,s);b.position.copy(W3(p[0],p[1],s*0.9-0.9));holeGroup.add(b)}
   // caídas: puntitos que se mueven cuesta abajo
   dotData=[];
   if(S.slopes)for(let x=h.box[0];x<=h.box[2];x+=0.7)for(let y=h.box[1];y<=h.box[3];y+=0.7){
@@ -511,6 +507,7 @@ function buildHole(){
   aimDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,depthWrite:false}),80);
   holeGroup.add(aimDots);
   readDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({color:0x4fd8ff,transparent:true,opacity:.95,depthWrite:false}),160);readDots.count=0;holeGroup.add(readDots);
+  orientWorld([-h.from[0],-h.from[1]]);
   // sol que sigue al green (sombras nítidas)
   sunLight.position.copy(W3(cxm,cym,0)).addScaledVector(sun,120);sunLight.target.position.copy(W3(cxm,cym,0));
   S.trails=[];
@@ -581,7 +578,8 @@ function frame(now){
     const big=S.mode==='pick'?2.2:0.8;
     for(let i=0;i<dotData.length;i++){const d=dotData[i],ph=(now/1700+d.o)%1,x=d.x+d.dx*0.45*ph,y=d.y+d.dy*0.45*ph,s=0.03*big*Math.sin(Math.PI*ph);
       m4.compose(v3.set(x,h.heightAt(x,y)+0.004,-y),q4.identity(),s3.set(s,s,s));slopeDots.setMatrixAt(i,m4)}
-    slopeDots.instanceMatrix.needsUpdate=true;slopeDots.visible=S.slopes&&(S.mode==='play'||S.mode==='pick');
+    slopeDots.instanceMatrix.needsUpdate=true;
+    {const sh=terrain.material.userData.sh;if(sh)sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick')?1:0}slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&S.read));
     // puntos de apuntar
     let n=0;
     if(S.mode==='play'&&!S.anim&&!S.holed){
@@ -599,7 +597,7 @@ function frame(now){
     readDots.count=rn;readDots.instanceMatrix.needsUpdate=true;
   }
   const [tp,tl]=camTarget(now),k=snapCam?1:1-Math.exp(-dt*2.5);snapCam=false;
-  camPos.lerp(tp,k);camLook.lerp(tl,k);camera.position.copy(camPos);camera.lookAt(camLook);
+  camPos.lerp(tp,k);camLook.lerp(tl,k);camera.position.copy(camPos);camera.lookAt(camLook);bgSphere.position.copy(camPos);
   renderer.render(scene,camera);
   drawMini();updateHud();
   requestAnimationFrame(frame);
@@ -773,6 +771,7 @@ const toastEl=document.getElementById('toast');let tt;
 function toast(t,sub){toastEl.innerHTML=t+(sub?`<small>${sub}</small>`:'');toastEl.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>toastEl.classList.remove('on'),2200)}
 let ac;function beep(f,d){if(!S.sound)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.2,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
 
+try{await loadAssets()}catch(e){document.getElementById('loading').textContent='No se pudieron cargar las imágenes';throw e}
 menuHole();render();
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);

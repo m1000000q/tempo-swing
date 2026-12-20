@@ -9,3 +9,6 @@ Publicada en https://putt-juego.vercel.app
   (`python3 juego/armar.py`). Las caídas de cada green son inventadas: el mapa no trae alturas.
 - Bluetooth: el mismo protocolo que Golf MOVIL (`TIME`, `INFO`, líneas `PUTT …`). El M5 acepta un
   solo aparato a la vez.
+
+Imágenes (Poly Haven, CC0): fondo y luz `limpopo_golf_course`, detalle de pasto `leafy_grass`
+y `sparse_grass`, arena `park_sand`. Three.js 0.187.
