@@ -19,7 +19,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .app{display:grid;grid-template-columns:1fr calc(var(--u)*34);height:100%}
 .stage{position:relative;min-height:0;overflow:hidden}
 #gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#mini{position:absolute;right:calc(var(--u)*1.6);bottom:calc(var(--u)*1.6);width:calc(var(--u)*19);height:calc(var(--u)*25);border-radius:calc(var(--u)*1);background:rgba(6,20,12,.6);backdrop-filter:blur(4px)}
+#mini{position:absolute;right:calc(var(--u)*1.6);bottom:calc(var(--u)*1.6);width:calc(var(--u)*19);height:calc(var(--u)*25);border-radius:3px;box-shadow:0 0 0 2px rgba(255,255,255,.55),0 .6vh 2.5vh rgba(0,0,0,.45);background:transparent}
 .hud{position:absolute;left:calc(var(--u)*1.6);bottom:calc(var(--u)*1.6);background:rgba(6,20,12,.62);backdrop-filter:blur(4px);border-radius:calc(var(--u)*1);padding:calc(var(--u)*1.1) calc(var(--u)*1.8)}
 .hud .t{font:800 calc(var(--u)*5)/1 'Barlow Condensed',sans-serif;color:var(--flag);letter-spacing:.02em}
 .hud .s{font-size:calc(var(--u)*2);margin-top:.2em}
@@ -258,7 +258,7 @@ function onPutt(p){
   const deg=(0.85*(p.face||0)+0.15*path)*(S.lefty?-1:1);   // + cerrada: a la izquierda (diestra)
   const dir=rot(aimDir(),deg*Math.PI/180),v0=Math.max(0,p.speed)*S.k;
   const from=[...S.ball],sim=simulate(from,dir,v0);
-  S.putts++;S.readSol=null;
+  S.putts++;S.readSol=null;S.chase=null;
   S.last={p,from,sim,v0};
   const T=sim.pts[sim.pts.length-1][2];
   S.anim={sim,t0:performance.now(),speed:T>7?T/7:1,trail:addTrail(sim.pts)};
@@ -295,7 +295,7 @@ function nextHole(){
   startHole(S.round.list[S.round.i],true);
 }
 function startHole(hi,auto){
-  S.hi=hi;S.hole=loadHole(S.ci,hi);S.putts=0;S.last=null;S.holed=false;S.aim=0;S.anim=null;
+  S.chase=null;S.hi=hi;S.hole=loadHole(S.ci,hi);S.putts=0;S.last=null;S.holed=false;S.aim=0;S.anim=null;
   placeBall(S.start);S.lie=lieAt(S.ball);S.readSol=null;
   buildHole();
   S.mode=auto?'play':'pick';snapCam=true;render();
@@ -539,12 +539,22 @@ function camTarget(now){
     const p=W3(cxm+h.from[0]*ext*0.45,cym+h.from[1]*ext*0.45,ext*1.55+6);
     return [p,c];
   }
-  const b=S.anim?S.last.from:S.ball,d=Math.max(3.5,len(b)),f=nrm([-b[0],-b[1]]);
+  if(S.anim){                                    // cámara que acompaña la bola
+    const a=S.anim,q=ballPos(now),pts=a.sim.pts,i=Math.max(1,a.i||1);
+    let hd=[pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]];hd=len(hd)>1e-4?nrm(hd):nrm([-q[0],-q[1]]);
+    const toH=len(q)>0.05?nrm([-q[0],-q[1]]):hd,f=nrm([hd[0]*.65+toH[0]*.35,hd[1]*.65+toH[1]*.35]);
+    const dq=Math.max(2.2,len(q)),qz=h.heightAt(q[0],q[1]);
+    const p=W3(q[0]-f[0]*(1.3+dq*0.1),q[1]-f[1]*(1.3+dq*0.1),qz+0.55+dq*0.06);
+    const ahead=W3(q[0]+f[0]*Math.min(3,dq),q[1]+f[1]*Math.min(3,dq),qz);
+    const look=ahead.lerp(W3(0,0,h.heightAt(0,0)),0.45);
+    S.chase=[p,look];return [p,look];
+  }
+  if(S.holed&&S.chase)return S.chase;
+  const b=S.ball,d=Math.max(3.5,len(b)),f=nrm([-b[0],-b[1]]);
   const back=1.6+d*0.12,up=0.75+d*0.07;
   const bz=h.heightAt(b[0],b[1]);
   const p=W3(b[0]-f[0]*back,b[1]-f[1]*back,bz+up);
   const look=W3(b[0]+f[0]*d*0.7,b[1]+f[1]*d*0.7,h.heightAt(0,0)*.6+bz*.4);
-  if(S.anim){const a=S.anim,q=ballPos(now);look.lerp(W3(q[0],q[1],h.heightAt(q[0],q[1])),0.25)}
   return [p,look];
 }
 function ballPos(now){
@@ -596,7 +606,7 @@ function frame(now){
     }
     readDots.count=rn;readDots.instanceMatrix.needsUpdate=true;
   }
-  const [tp,tl]=camTarget(now),k=snapCam?1:1-Math.exp(-dt*2.5);snapCam=false;
+  const [tp,tl]=camTarget(now),k=snapCam?1:1-Math.exp(-dt*(S.anim?3.2:2.2));snapCam=false;
   camPos.lerp(tp,k);camLook.lerp(tl,k);camera.position.copy(camPos);camera.lookAt(camLook);bgSphere.position.copy(camPos);
   renderer.render(scene,camera);
   drawMini();updateHud();
@@ -623,25 +633,47 @@ canvas.addEventListener('pointerdown',e=>{
 
 // mini mapa desde arriba (la entrada al green abajo)
 const mini=document.getElementById('mini'),mx=mini.getContext('2d');
+const miniCam=new THREE.OrthographicCamera(-1,1,1,-1,1,600);
 function drawMini(){
-  const show=S.mode==='play'&&S.hole;mini.hidden=!show;if(!show)return;
+  const show=S.mode==='play'&&S.hole&&terrain;mini.hidden=!show;if(!show)return;
   {const d=Math.min(2,devicePixelRatio||1),w=Math.round(mini.clientWidth*d);if(w&&mini.width!==w){mini.width=w;mini.height=Math.round(mini.clientHeight*d)}}
   const h=S.hole,W=mini.width,H=mini.height,ang=-Math.PI/2-Math.atan2(h.from[1],h.from[0]);
-  const all=[...h.fringe,S.ball,[0,0]].map(p=>rot(p,ang)),xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
-  const pad=1.5,mnx=Math.min(...xs)-pad,mxx=Math.max(...xs)+pad,mny=Math.min(...ys)-pad,mxy=Math.max(...ys)+pad;
-  const s=Math.min(W/(mxx-mnx),H/(mxy-mny))*0.92,ox=W/2-s*(mnx+mxx)/2,oy=H/2+s*(mny+mxy)/2;
-  const T=p=>{const q=rot(p,ang);return[ox+q[0]*s,oy-q[1]*s]};
-  const fill=(poly,c)=>{mx.fillStyle=c;mx.beginPath();poly.forEach((p,i)=>{const q=T(p);i?mx.lineTo(q[0],q[1]):mx.moveTo(q[0],q[1])});mx.closePath();mx.fill()};
+  // encuadre: el green con la entrada abajo
+  const bp0=S.anim?ballPos(performance.now()):S.ball;
+  const all=[...h.fringe,S.ball,bp0,[0,0]].map(p=>rot(p,ang)),xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
+  const pad=2.2,mnx=Math.min(...xs)-pad,mxx=Math.max(...xs)+pad,mny=Math.min(...ys)-pad,mxy=Math.max(...ys)+pad;
+  let hw=(mxx-mnx)/2,hh=(mxy-mny)/2;const asp=W/H;if(hw/hh<asp)hw=hh*asp;else hh=hw/asp;
+  const c=rot([(mnx+mxx)/2,(mny+mxy)/2],-ang),up=rot([0,1],-ang);
+  Object.assign(miniCam,{left:-hw,right:hw,top:hh,bottom:-hh});miniCam.updateProjectionMatrix();
+  miniCam.position.copy(W3(c[0],c[1],300));miniCam.up.set(up[0],0,-up[1]);miniCam.lookAt(W3(c[0],c[1],0));miniCam.updateMatrixWorld();
+  // la escena real vista desde arriba, en el recuadro del mapa
+  const rc=canvas.getBoundingClientRect(),mr=mini.getBoundingClientRect();
+  const x=mr.left-rc.left,y=rc.bottom-mr.bottom,w=mr.width,hgt=mr.height;
+  const hid=[bgSphere,aimDots,readDots,slopeDots,marker].filter(o=>o&&o.visible);hid.forEach(o=>o.visible=false);
+  const gx=gridU.x;gridU.x=0;
+  renderer.setScissorTest(true);renderer.setScissor(x,y,w,hgt);renderer.setViewport(x,y,w,hgt);
+  renderer.render(scene,miniCam);
+  renderer.setScissorTest(false);renderer.setViewport(0,0,canvas.clientWidth,canvas.clientHeight);
+  gridU.x=gx;hid.forEach(o=>o.visible=true);
+  // encima: trazos, hoyo y bola
+  const v=new THREE.Vector3(),T=p=>{v.set(p[0],h.heightAt(p[0],p[1]),-p[1]).project(miniCam);return[(v.x+1)/2*W,(1-v.y)/2*H]};
   mx.clearRect(0,0,W,H);
-  for(const b of h.bunkers)fill(b,'#e9d9ad');for(const w of h.waters)fill(w,'#2a6b8f');
-  fill(h.fringe,'#4fa846');fill(h.green,'#63c154');
-  mx.lineWidth=Math.max(1.5,W/160);
-  S.trails.forEach((t,j)=>{mx.strokeStyle=j===S.trails.length-1?'#fff':'rgba(255,255,255,.45)';mx.beginPath();t.forEach((p,i)=>{const q=T(p);i?mx.lineTo(q[0],q[1]):mx.moveTo(q[0],q[1])});mx.stroke()});
-  const hp=T([0,0]),fh=W*0.09;
-  mx.fillStyle='#000';mx.beginPath();mx.arc(hp[0],hp[1],W*0.012,0,7);mx.fill();
-  mx.strokeStyle='#fff';mx.beginPath();mx.moveTo(hp[0],hp[1]);mx.lineTo(hp[0],hp[1]-fh);mx.stroke();
-  mx.fillStyle='#ffd23f';mx.beginPath();mx.moveTo(hp[0],hp[1]-fh);mx.lineTo(hp[0]+fh*.6,hp[1]-fh*.8);mx.lineTo(hp[0],hp[1]-fh*.6);mx.fill();
-  if(!S.holed){const bp=T(S.anim?ballPos(performance.now()):S.ball);mx.fillStyle='#fff';mx.strokeStyle='#000';mx.lineWidth=1;mx.beginPath();mx.arc(bp[0],bp[1],W*0.022,0,7);mx.fill();mx.stroke()}
+  const lw=Math.max(2,W/90);mx.lineCap='round';mx.lineJoin='round';
+  S.trails.forEach((t,j)=>{const last=j===S.trails.length-1;
+    mx.beginPath();t.forEach((p,i)=>{const q=T(p);i?mx.lineTo(q[0],q[1]):mx.moveTo(q[0],q[1])});
+    mx.strokeStyle='rgba(0,0,0,.35)';mx.lineWidth=lw+2;mx.stroke();mx.strokeStyle=last?'#ffb020':'rgba(255,255,255,.7)';mx.lineWidth=lw;mx.stroke()});
+  if(S.read&&S.readSol&&!S.anim){mx.setLineDash([lw*1.5,lw*1.5]);mx.strokeStyle='#4fd8ff';mx.lineWidth=lw;mx.beginPath();S.readSol.pts.forEach((p,i)=>{const q=T(p);i?mx.lineTo(q[0],q[1]):mx.moveTo(q[0],q[1])});mx.stroke();mx.setLineDash([])}
+  const hp=T([0,0]),fh=H*0.07;
+  mx.fillStyle='#000';mx.beginPath();mx.arc(hp[0],hp[1],Math.max(3,W*0.012),0,7);mx.fill();
+  mx.strokeStyle='#fff';mx.lineWidth=Math.max(1.5,W/200);mx.beginPath();mx.moveTo(hp[0],hp[1]);mx.lineTo(hp[0],hp[1]-fh);mx.stroke();
+  mx.fillStyle='#ff4a1c';mx.beginPath();mx.moveTo(hp[0],hp[1]-fh);mx.lineTo(hp[0]+fh*.6,hp[1]-fh*.82);mx.lineTo(hp[0],hp[1]-fh*.64);mx.fill();
+  if(!S.holed||S.anim){const bp=T(bp0),r=Math.max(4,W*0.02);
+    mx.fillStyle='rgba(0,0,0,.35)';mx.beginPath();mx.arc(bp[0]+1.5,bp[1]+1.5,r,0,7);mx.fill();
+    mx.fillStyle='#fff';mx.strokeStyle='#222';mx.lineWidth=1.2;mx.beginPath();mx.arc(bp[0],bp[1],r,0,7);mx.fill();mx.stroke()}
+  // escala
+  const m5=5/(2*hw)*W;mx.fillStyle='rgba(0,0,0,.45)';mx.fillRect(W*0.05-4,H-H*0.06-14,m5+8,22);
+  mx.strokeStyle='#fff';mx.lineWidth=2;mx.beginPath();mx.moveTo(W*0.05,H-H*0.06);mx.lineTo(W*0.05+m5,H-H*0.06);mx.stroke();
+  mx.fillStyle='#fff';mx.font=`600 ${Math.max(11,W/22)}px Barlow,sans-serif`;mx.textBaseline='bottom';mx.fillText('5 m',W*0.05+2,H-H*0.06-2);
 }
 // HUD y textos sobre la escena
 const tilesEl=document.getElementById('tiles'),hud=document.getElementById('hud'),center=document.getElementById('center'),hint2=document.getElementById('hint2');
