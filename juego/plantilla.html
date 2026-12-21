@@ -12,7 +12,7 @@
 /* Para ver en el tele: horizontal, números grandes, legible a 3 m.
    Verde de fairway, amarillo bandera, casi negro. Barlow Condensed para números. */
 :root{--bg:#06140c;--panel:#0b2216;--ink:#eef5ef;--mute:#9fb8a6;--green:#2fbf6b;--flag:#ffd23f;--bad:#ff8a80;--line:#1d3b2a;
-  --u:min(1vw,1.78vh)}
+  --k:1;--u:calc(min(1vw,1.78vh)*var(--k))}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:calc(var(--u)*1.7)/1.35 Barlow,system-ui,sans-serif;overflow:hidden}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -73,7 +73,7 @@ table.card td{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-siz
 .tile i{display:block;font-style:normal;font:600 calc(var(--u)*1.1)/1 Barlow,sans-serif;color:var(--mute);margin-top:.2em}
 .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);font:800 calc(var(--u)*5) 'Barlow Condensed',sans-serif;color:var(--flag)}
 @media (orientation:portrait){
-  :root{--u:min(1.9vw,1vh)}
+  :root{--u:calc(min(1.9vw,1vh)*var(--k))}
   .app{grid-template-columns:1fr;grid-template-rows:52vh 1fr}
   .panel{border-left:0;border-top:1px solid var(--line)}
 }
@@ -349,14 +349,20 @@ function fakePutt(){
 }
 
 // ---------- Bluetooth (servicio UART de Nordic del M5) ----------
-let rxChar=null,buf='';
-async function connect(){
-  if(!navigator.bluetooth){toast(L('Sin Bluetooth','No Bluetooth'),L('Usá Chrome en una compu o en Android','Use Chrome on a computer or Android'));return}
-  try{
-    S.conn='wait';render();
-    const dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Golf Putt'},{services:[SVC]}],optionalServices:[SVC]});
-    dev.addEventListener('gattserverdisconnected',()=>{S.conn='off';render();toast(L('M5 desconectado','M5 disconnected'))});
-    const srv=await dev.gatt.connect(),svc=await srv.getPrimaryService(SVC);
+let rxChar=null,buf='',dev=null,retry=null,tries=0;
+/**
+ * Bluetooth drops now and then (old Macs, the TV's HDMI and Wi-Fi on 2.4 GHz): after a drop the page
+ * reconnects by itself to the same M5, every few seconds, without asking again.
+ */
+function lost(){
+  rxChar=null;buf='';
+  if(!dev){S.conn='off';render();return}
+  S.conn='wait';render();
+  if(tries===0)toast(L('Se cortó el M5','M5 dropped'),L('Reconectando solo…','Reconnecting…'));
+  clearTimeout(retry);retry=setTimeout(()=>link().catch(()=>{tries++;lost()}),Math.min(1000+tries*1000,5000));
+}
+async function link(){
+  const srv=await dev.gatt.connect(),svc=await srv.getPrimaryService(SVC);
     const tx=await svc.getCharacteristic(TX);rxChar=await svc.getCharacteristic(RX);
     tx.addEventListener('characteristicvaluechanged',e=>{
       buf+=new TextDecoder().decode(e.target.value);
@@ -365,8 +371,20 @@ async function connect(){
     await tx.startNotifications();
     S.conn='on';render();
     await send('TIME '+Date.now());await send('INFO');
-    toast(L('M5 conectado','M5 connected'));
-  }catch(e){S.conn='off';render();if(e.name!=='NotFoundError')toast(L('No se pudo conectar','Could not connect'),e.message)}
+    toast(L(tries?'M5 reconectado':'M5 conectado',tries?'M5 reconnected':'M5 connected'));tries=0;
+}
+async function connect(){
+  if(!navigator.bluetooth){toast(L('Sin Bluetooth','No Bluetooth'),L('Usá Chrome en una compu o en Android','Use Chrome on a computer or Android'));return}
+  try{
+    S.conn='wait';render();
+    dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Golf Putt'},{services:[SVC]}],optionalServices:[SVC]});
+    dev.addEventListener('gattserverdisconnected',lost);
+    tries=0;await link();
+  }catch(e){
+    if(e.name==='NotFoundError'){dev=null;S.conn='off';render();return}
+    if(dev){tries++;lost();return}
+    S.conn='off';render();toast(L('No se pudo conectar','Could not connect'),e.message);
+  }
 }
 async function send(s){if(rxChar)await rxChar.writeValueWithoutResponse(new TextEncoder().encode(s+'\n'))}
 function onLine(l){
@@ -755,7 +773,7 @@ function updateHud(){
 // ---------- Panel ----------
 const panel=document.getElementById('panel');
 function connBlock(){
-  const t={off:L('M5 sin conectar','M5 not connected'),wait:L('Conectando…','Connecting…'),on:L('M5 conectado','M5 connected')}[S.conn];
+  const t={off:L('M5 sin conectar','M5 not connected'),wait:dev&&tries?L('Reconectando…','Reconnecting…'):L('Conectando…','Connecting…'),on:L('M5 conectado','M5 connected')}[S.conn];
   return `<div class="row"><span class="pill"><i class="dot ${S.conn}"></i>${t}${S.conn==='on'&&S.bat!=null?` · ${S.bat}%`:''}</span>
     ${S.conn==='on'?'':`<button class="btn" data-a="connect">${L('Conectar','Connect')}</button>`}</div>`;
 }
@@ -822,14 +840,16 @@ function render(){
      <button class="btn ghost" data-a="lefty">${S.lefty?L('Zurda','Left-handed'):L('Diestra','Right-handed')}</button>
      <button class="btn ghost" data-a="sound">${L('Sonido','Sound')} ${S.sound?L('sí','on'):L('no','off')}</button>
      <button class="btn ghost" data-a="full">${L('Pantalla completa','Fullscreen')}</button>
+     <button class="btn ghost" data-a="smaller">${L('Achicar','Smaller')} −</button>
+     <button class="btn ghost" data-a="bigger">${L('Agrandar','Bigger')} +</button>
      <button class="btn ghost" data-a="lang">${L('English','Español')}</button></div>
-     <div class="hint">${L('Teclado: P putt de prueba · ◀ ▶ apuntar · R repetir · V vistas · F pantalla completa','Keys: P test putt · ◀ ▶ aim · R replay · V views · F fullscreen')}</div>`;
+     <div class="hint">${L('Teclado: P putt de prueba · ◀ ▶ apuntar · R repetir · V vistas · F pantalla completa · − + tamaño','Keys: P test putt · ◀ ▶ aim · R replay · V views · F fullscreen · − + size')}</div>`;
   panel.innerHTML=h;
 }
 function menuHole(){S.hole=loadHole(S.ci,0);placeBall('media');buildHole();snapCam=true}
 panel.addEventListener('click',e=>{
   const el=e.target.closest('[data-a]');if(!el)return;const a=el.dataset.a,k=el.dataset.k;
-  const act={connect,fake:fakePutt,full,
+  const act={connect,fake:fakePutt,full,smaller:()=>uiSize(-0.1),bigger:()=>uiSize(0.1),
     course:()=>{S.ci=+k;store.set('ci',S.ci);menuHole();render()},
     round:()=>startRound(+k,9),
     hole:()=>{S.round=null;startHole(+k,false)},
@@ -865,12 +885,19 @@ function missInfo(){
   return {along,side,peak,pk,res:LL.sim.res};
 }
 function aim(d){if(S.mode!=='play'||S.anim||S.holed)return;S.aim=Math.max(-15,Math.min(15,+(S.aim+d).toFixed(1)));render()}
+/** Size of the texts and panels (− / + keys), kept in the browser: on a TV they can look too big. */
+function uiSize(d){
+  S.ui=Math.max(.5,Math.min(1.5,+((S.ui||1)+d).toFixed(2)));store.set('ui',S.ui);
+  document.documentElement.style.setProperty('--k',S.ui);toast(L('Tamaño','Size')+' '+Math.round(S.ui*100)+'%',L('teclas − y +','keys − and +'));
+}
 function full(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()}
 addEventListener('keydown',e=>{
   if(e.key==='p'||e.key==='P')fakePutt();
   else if(e.key==='f'||e.key==='F')full();
   else if(e.key==='r'||e.key==='R')replay();
   else if(e.key==='v'||e.key==='V')setView(S.view==='top'?'line':S.view==='line'?null:'top');
+  else if(e.key==='-'||e.key==='_')uiSize(-0.1);
+  else if(e.key==='+'||e.key==='=')uiSize(0.1);
   else if(e.key==='ArrowLeft'){aim(0.5);e.preventDefault()}
   else if(e.key==='ArrowRight'){aim(-0.5);e.preventDefault()}
 });
@@ -881,6 +908,7 @@ function toast(t,sub){toastEl.innerHTML=t+(sub?`<small>${sub}</small>`:'');toast
 let ac;function beep(f,d){if(!S.sound)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;g.gain.setValueAtTime(.2,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
 
 try{await loadAssets()}catch(e){document.getElementById('loading').textContent=L('No se pudieron cargar las imágenes','Could not load the images');throw e}
+S.ui=store.get('ui',1);document.documentElement.style.setProperty('--k',S.ui);
 menuHole();render();
 document.getElementById('loading').remove();
 requestAnimationFrame(frame);
