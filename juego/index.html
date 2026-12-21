@@ -515,7 +515,7 @@ function buildHole(){
         diffuseColor.rgb*=mix(1.,clamp(det,.25,2.2),amt);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.74,.62)*mix(1.,ds,.55),mk.g);
         float m=mk.r;
-        diffuseColor.rgb=mix(diffuseColor.rgb,mix(diffuseColor.rgb,ramp(vSlope)*.5,.08+.32*clamp(vSlope/.03,0.,1.)),m*heat*grid.y);
+        diffuseColor.rgb=mix(diffuseColor.rgb,mix(diffuseColor.rgb,ramp(vSlope),.03+.1*clamp(vSlope/.03,0.,1.)),m*heat*grid.y);   // tinte suave: el green sigue verde
         vec2 gq=vW.xz;vec2 gd2=abs(fract(gq-.5)-.5)/fwidth(gq);float ln=1.-min(min(gd2.x,gd2.y),1.);
         float fade=1.-smoothstep(25.,70.,length(vW-cameraPosition));
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.25,.75),ln*m*.7*grid.x*fade);
@@ -554,7 +554,7 @@ function buildHole(){
     if(!inside([x,y],h.green)||edgeDist([x,y],h.green)<0.3)continue;const g=h.grad(x,y),gl=len(g);if(gl<5e-4)continue;
     dotData.push({x,y,dx:-g[0]/gl,dy:-g[1]/gl,gl,o:Math.random()});
   }
-  slopeDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({transparent:true,opacity:.7,depthWrite:false}),Math.max(1,dotData.length));
+  slopeDots=new THREE.InstancedMesh(disc,new THREE.MeshBasicMaterial({transparent:true,opacity:.85,depthWrite:false}),Math.max(1,dotData.length));
   slopeDots.count=dotData.length;
   const col=new THREE.Color();
   dotData.forEach((d,i)=>{col.setRGB(1,1,1);slopeDots.setColorAt(i,col)});
@@ -648,12 +648,13 @@ function frame(now){
     for(let i=0;i<fa.count;i++){const x=base[i*3];fa.array[i*3+2]=Math.sin(x*9-now/260)*0.05*x/0.55+Math.sin(now/900)*0.03*x}
     fa.needsUpdate=true;flag.geometry.computeVertexNormals();flag.rotation.y=-0.6+Math.sin(now/2300)*0.25;
     // puntos de caída
-    const big=S.mode==='pick'?2.2:0.8;
-    for(let i=0;i<dotData.length;i++){const d=dotData[i],ph=(now/1700+d.o)%1,x=d.x+d.dx*0.45*ph,y=d.y+d.dy*0.45*ph,s=0.03*big*Math.sin(Math.PI*ph);
+    const big=S.mode==='pick'||S.view==='top'?2.2:1.6;   // al patear también se tienen que ver
+    for(let i=0;i<dotData.length;i++){const d=dotData[i],ph=(now/1700+d.o)%1,run=0.3+Math.min(0.7,d.gl*14),x=d.x+d.dx*run*ph,y=d.y+d.dy*run*ph,s=0.03*big*Math.sin(Math.PI*ph);
       m4.compose(v3.set(x,h.heightAt(x,y)+0.004,-y),q4.identity(),s3.set(s,s,s));slopeDots.setMatrixAt(i,m4)}
     slopeDots.instanceMatrix.needsUpdate=true;
-    {const sh=terrain.material.userData.sh;if(sh){sh.uniforms.heat.value=S.slopes&&(S.read||S.mode==='pick'||S.view==='top')?1:0;sh.uniforms.fadeOn.value=S.mode==='pick'||S.view==='top'?0:1}}
-    bgSphere.visible=S.mode!=='pick'&&S.view!=='top';slopeDots.visible=S.slopes&&(S.mode==='pick'||(S.mode==='play'&&(S.read||S.view==='top')));
+    {const sh=terrain.material.userData.sh;if(sh){sh.uniforms.heat.value=0;   // sin tinte: el green se ve verde; las caídas las muestran los puntitos que corren cuesta abajo
+    sh.uniforms.fadeOn.value=S.mode==='pick'||S.view==='top'?0:1}}
+    bgSphere.visible=S.mode!=='pick'&&S.view!=='top';slopeDots.visible=S.slopes&&(S.mode==='pick'||S.mode==='play');   // las caídas se ven siempre, también al patear
     // puntos de apuntar
     let n=0;
     if(S.mode==='play'&&S.view&&S.last&&!S.anim){             // repaso: línea recta de la salida al hoyo
