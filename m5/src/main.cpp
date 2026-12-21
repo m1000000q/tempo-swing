@@ -11,10 +11,12 @@
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
+#include <esp_attr.h>
 #include <mutex>
 #include "putt.h"
 
-static const char* FW = "0.6";
+static const char* FW = "0.7";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
@@ -110,6 +112,13 @@ static void sensorLoop(void*) {
         if (wantReset) { det.reset(); pendingTrace = false; wantReset = false; }
         if (paused) continue;
         if (!imuRead(a, g)) continue;
+        // never run out of memory in the middle of a putt (fw 0.1-0.6 could restart here): let it go instead
+        static int memTick = 0;
+        if (++memTick >= 40 && (memTick = 0, heap_caps_get_free_size(MALLOC_CAP_8BIT) < 24000 || heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 6000)) {
+            det.reset(); pendingTrace = false;
+            std::lock_guard<std::mutex> l(mtx); rejects.push_back("poca memoria, de nuevo");
+            continue;
+        }
         double t = esp_timer_get_time() / 1e6;
         det.feedAccel(a[0], a[1], a[2]);
         det.feedGyro(t, g[0] - gyrOffset[0], g[1] - gyrOffset[1], g[2] - gyrOffset[2]);
@@ -208,6 +217,9 @@ static uint32_t calibDoneAt = 0; static bool calibOk = false;  // result screen 
 
 /** Why the stick last started: shown for a while if it was not a normal power-on (a crash, low battery). */
 static const char* bootWhy = nullptr;
+/** Kept across a crash (not across power-off): the least free memory seen and what the stick was doing. */
+RTC_NOINIT_ATTR static uint32_t diagMagic, diagMinHeap, diagState, diagConn;
+static uint32_t lastMinHeap = 0, lastState = 0, lastConn = 0; static bool haveDiag = false;
 static const char* resetName(esp_reset_reason_t r) {
     switch (r) {
         case ESP_RST_PANIC: return "error";
@@ -218,9 +230,9 @@ static const char* resetName(esp_reset_reason_t r) {
 }
 
 static std::string info() {
-    char b[128];
-    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s heap=%u reset=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
-             std::isnan(det.pathOffset) ? "no" : "si", (unsigned)ESP.getFreeHeap(), bootWhy ? bootWhy : "ok");
+    char b[160];
+    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s heap=%u minheap=%u reset=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
+             std::isnan(det.pathOffset) ? "no" : "si", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), bootWhy ? bootWhy : "ok");
     return b;
 }
 
@@ -415,7 +427,10 @@ static void drawHint() {
     canvas.fillRect(0, 119, 240, 16, DIM);
     canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
     if (bootWhy && millis() < 20000 && !menuOpen) {
-        canvas.setTextColor(AMBER); canvas.drawString((std::string("Se reinicio (") + bootWhy + ")").c_str(), 120, 127); return;
+        canvas.setTextColor(AMBER); char b[64];
+        if (haveDiag) snprintf(b, sizeof b, "Se reinicio (%s) m%u e%u%s", bootWhy, (unsigned)(lastMinHeap / 1000), (unsigned)lastState, lastConn ? " bt" : "");
+        else snprintf(b, sizeof b, "Se reinicio (%s)", bootWhy);
+        canvas.drawString(b, 120, 127); return;
     }
     if (!lastReject.empty() && millis() - rejectAt < 6000 && !menuOpen) {
         canvas.setTextColor(AMBER); canvas.drawString(("No conto: " + lastReject).c_str(), 120, 127); return;
@@ -442,11 +457,13 @@ static void draw() {
 // ---------- setup / loop ----------
 void setup() {
     bootWhy = resetName(esp_reset_reason());
+    if (bootWhy && diagMagic == 0x50757474) { haveDiag = true; lastMinHeap = diagMinHeap; lastState = diagState; lastConn = diagConn; }
+    diagMagic = 0x50757474; diagMinHeap = 0xFFFFFFFF; diagState = 0; diagConn = 0;
     auto cfg = M5.config();
     M5.begin(cfg);
     M5.Display.setRotation(1);
     M5.Display.setBrightness(110);
-    canvas.setColorDepth(16);
+    canvas.setColorDepth(8);   // 32 KB instead of 65 KB: more room for the putt and Bluetooth
     canvas.createSprite(240, 135);
     canvas.fillSprite(BG); canvas.setTextColor(C_WHITE); canvas.setTextDatum(middle_center); canvas.setFont(&fonts::Font2);
     canvas.drawString("Golf Putt", 120, 50); canvas.setTextColor(GREY); canvas.drawString("dejalo quieto un segundo...", 120, 75);
@@ -514,6 +531,7 @@ void loop() {
         storeLine(it.line);
         sendLine(it.line);
     }
+    { uint32_t h = heap_caps_get_free_size(MALLOC_CAP_8BIT); if (h < diagMinHeap) diagMinHeap = h; diagState = (uint32_t)detState; diagConn = connected; }
     static uint32_t lastDraw = 0;
     if (millis() - lastDraw > 66) { lastDraw = millis(); draw(); }
     delay(5);
