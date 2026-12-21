@@ -13,3 +13,18 @@ def merge(source, target, env):
     env.Execute(env.subst(cmd))
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", merge)
+
+# Also leave a copy for the game's site (putt-juego.vercel.app/m5/): the latest one and one with its version,
+# so the newest firmware can always be downloaded from there.
+import os, re, shutil
+
+def publish(source, target, env):
+    build = env.subst("$BUILD_DIR"); root = env.subst("$PROJECT_DIR")
+    fw = re.search(r'FW = "([^"]+)"', open(os.path.join(root, "src", "main.cpp")).read()).group(1)
+    out = os.path.join(root, "..", "juego", "m5")
+    os.makedirs(out, exist_ok=True)
+    for name in ("golf-putt-m5.bin", f"golf-putt-m5-{fw}.bin"):
+        shutil.copyfile(f"{build}/firmware-merged.bin", os.path.join(out, name))
+    with open(os.path.join(out, "version.txt"), "w") as f: f.write(fw + "\n")
+
+env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", publish)

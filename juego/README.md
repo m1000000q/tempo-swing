@@ -29,3 +29,9 @@ y correr `armar.py`.
 Después de cada putt: Repetir (R), Desde arriba / Desde atrás (V), con la línea recta al hoyo,
 el quiebre máximo y dónde quedó. Fichas con velocidad de cabeza y de bola, cara, path, tempo,
 backswing y recorrido. Botón English / Español (arranca en el idioma del navegador).
+
+## Firmware del M5 en la web
+
+`putt-juego.vercel.app/m5/` tiene siempre el último firmware del M5 para bajar (`golf-putt-m5.bin`,
+más una copia con la versión) y los pasos para cargarlo. Cada `pio run` en `m5/` deja el archivo en
+`juego/m5/` (lo hace `m5/extra_script.py`); al publicar el juego, se publica también la carpeta `m5/`.

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Golf Putt M5 · firmware</title>
+<style>
+body{font:17px/1.5 system-ui,sans-serif;background:#0b2416;color:#e8f2ea;max-width:40em;margin:0 auto;padding:2em 1.2em}
+h1{font-size:1.6em;margin:0 0 .2em}a{color:#ffd23f}.v{color:#9bb8a3;margin:0 0 1.5em}
+.btn{display:inline-block;background:#2ebd6b;color:#06180d;font-weight:700;padding:.8em 1.3em;border-radius:.5em;text-decoration:none;margin:.3em 0}
+ol li{margin:.5em 0}code{background:#173a25;padding:.1em .4em;border-radius:.3em}.warn{color:#ffb347}
+</style></head><body>
+<h1>Golf Putt M5</h1>
+<p class="v">Última versión del firmware: <b id="v">…</b></p>
+<a class="btn" href="golf-putt-m5.bin" download id="dl">Descargar la última versión</a>
+<h2>Cómo cargarla</h2>
+<ol>
+<li>Conectá el M5 a la Mac con el cable USB.</li>
+<li>Abrí <a href="https://espressif.github.io/esptool-js/" target="_blank">espressif.github.io/esptool-js</a> en Chrome.</li>
+<li>Apretá <b>Connect</b> y elegí el puerto <b>USB Single Serial</b>.</li>
+<li>En <b>Flash Address</b> poné <code>0x0</code> y elegí el archivo que bajaste.</li>
+<li>Apretá <b>Program</b> y esperá a que termine. <span class="warn">No aprietes “Erase Flash”.</span></li>
+<li>Reiniciá el M5 y volvé a calibrar el path (menú → Calibrar path), con una línea recta en el piso.</li>
+</ol>
+<p><a href="../">← Volver al juego</a></p>
+<script>
+fetch('version.txt',{cache:'no-store'}).then(r=>r.text()).then(t=>{t=t.trim();document.getElementById('v').textContent=t;document.getElementById('dl').setAttribute('download','golf-putt-m5-'+t+'.bin')}).catch(()=>{});
+</script>
+</body></html>
