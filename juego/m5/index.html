@@ -10,6 +10,9 @@ ol li{margin:.5em 0}code{background:#173a25;padding:.1em .4em;border-radius:.3em
 <h1>Golf Putt M5</h1>
 <p class="v">Última versión del firmware: <b id="v">…</b></p>
 <a class="btn" href="golf-putt-m5.bin" download id="dl">Descargar la última versión</a>
+<a class="btn" href="golf-putt-m5-codigo.zip" download style="background:#ffd23f">Código fuente (carpeta m5 completa, .zip)</a>
+<h2>Código fuente, archivo por archivo</h2>
+<ul id="src"></ul>
 <h2>Cómo cargarla</h2>
 <ol>
 <li>Conectá el M5 a la Mac con el cable USB.</li>
@@ -22,5 +25,6 @@ ol li{margin:.5em 0}code{background:#173a25;padding:.1em .4em;border-radius:.3em
 <p><a href="../">← Volver al juego</a></p>
 <script>
 fetch('version.txt',{cache:'no-store'}).then(r=>r.text()).then(t=>{t=t.trim();document.getElementById('v').textContent=t;document.getElementById('dl').setAttribute('download','golf-putt-m5-'+t+'.bin')}).catch(()=>{});
+fetch('codigo.txt',{cache:'no-store'}).then(r=>r.text()).then(t=>{document.getElementById('src').innerHTML=t.trim().split('\n').map(f=>`<li><a href="codigo/${f}">${f}</a></li>`).join('')}).catch(()=>{});
 </script>
 </body></html>

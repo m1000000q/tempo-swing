@@ -26,5 +26,18 @@ def publish(source, target, env):
     for name in ("golf-putt-m5.bin", f"golf-putt-m5-{fw}.bin"):
         shutil.copyfile(f"{build}/firmware-merged.bin", os.path.join(out, name))
     with open(os.path.join(out, "version.txt"), "w") as f: f.write(fw + "\n")
+    # the source too: the whole m5 folder (without the build) as a zip, and each file to read online
+    import zipfile
+    files = []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        files += [os.path.relpath(os.path.join(d, n), root) for n in sorted(names)]
+    src = os.path.join(out, "codigo"); shutil.rmtree(src, ignore_errors=True)
+    with zipfile.ZipFile(os.path.join(out, "golf-putt-m5-codigo.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+        for r in files:
+            z.write(os.path.join(root, r), os.path.join("m5", r))
+            os.makedirs(os.path.dirname(os.path.join(src, r)), exist_ok=True)
+            shutil.copyfile(os.path.join(root, r), os.path.join(src, r))
+    with open(os.path.join(out, "codigo.txt"), "w") as f: f.write("\n".join(files) + "\n")
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", publish)
