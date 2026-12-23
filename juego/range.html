@@ -207,7 +207,7 @@ async function connect(){
     });
     await tx.startNotifications();
     S.conn='on';render();
-    await send('TIME '+Date.now());await send('INFO');await sendClub();
+    await send('TIME '+Date.now());await send('MODE SWING');await sendClub();await send('INFO');
     toast(L('M5 conectado','M5 connected'));
   }catch(e){S.conn='off';render();if(e.name!=='NotFoundError')toast(L('No se pudo conectar','Could not connect'),e.message)}
 }
@@ -216,7 +216,7 @@ const sendClub=()=>send(`CLUB ${S.club} ${clubOf(S.club).len}`).catch(()=>{});
 function onLine(l){
   if(l.startsWith('INFO')){
     const m=Object.fromEntries(l.split(' ').slice(1).map(x=>x.split('=')));
-    S.bat=+m.bat;if(m.lefty!=null){S.lefty=m.lefty==='1';store.set('lefty',S.lefty)}render();
+    S.bat=+m.bat;if(m.lefty!=null){S.lefty=m.lefty==='1';store.set('lefty',S.lefty)}S.fw=m.fw;render();
   }else if(l.startsWith('SWING ')){
     // SWING speed,face,path,attack,tempo,backMs,downMs,ts,sat   (velocidad ya con el largo del palo)
     const f=l.slice(6).split('#')[0].split(',').map(Number);
@@ -439,7 +439,7 @@ const panel=document.getElementById('panel');
 function avg(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:0}
 function render(){
   const ct={off:L('M5 sin conectar','M5 not connected'),wait:L('Conectando…','Connecting…'),on:L('M5 conectado','M5 connected')}[S.conn];
-  let h=`<div class="row"><span class="pill"><i class="dot ${S.conn}"></i>${ct}${S.conn==='on'&&S.bat!=null?` · ${S.bat}%`:''}</span>${S.conn==='on'?'':`<button class="btn" data-a="connect">${L('Conectar','Connect')}</button>`}</div><div class="sep"></div>`;
+  let h=`<div class="row"><span class="pill"><i class="dot ${S.conn}"></i>${ct}${S.conn==='on'&&S.bat!=null?` · ${S.bat}%`:''}</span>${S.conn==='on'&&S.fw&&parseFloat(S.fw)<0.7?`</div><div class="hint" style="color:var(--flag)">${L('Este M5 tiene el firmware '+S.fw+', solo de putt: para el swing completo hay que grabarle el 0.7.','This M5 runs firmware '+S.fw+', putting only: flash 0.7 for full swings.')}</div><div>`:''}${S.conn==='on'?'':`<button class="btn" data-a="connect">${L('Conectar','Connect')}</button>`}</div><div class="sep"></div>`;
   h+=`<div><div class="lbl">${L('Palo','Club')}</div><div class="clubs">${CLUBS.map(c=>`<button class="hb ${c.id===S.club?'sel':''}" data-a="club" data-k="${c.id}">${c.id}</button>`).join('')}</div></div>
     <div><div class="lbl">${L('Bandera','Target')}</div><div class="clubs">${TARGETS.map(t=>`<button class="hb ${t===S.target?'sel':''}" data-a="target" data-k="${t}">${Math.round(U(t))}</button>`).join('')}</div></div>
     <div><div class="lbl">${L('Ver','View')}</div><div class="btns">${[['tee',L('Detrás','Behind')],['land',L('Donde cayó','Landing')],['top',L('Dispersión','Dispersion')]].map(([k,t])=>`<button class="btn ghost ${S.view===k?'sel':''}" data-a="view" data-k="${k}">${t}</button>`).join('')}</div></div>`;

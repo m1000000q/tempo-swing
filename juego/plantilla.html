@@ -364,7 +364,7 @@ async function connect(){
     });
     await tx.startNotifications();
     S.conn='on';render();
-    await send('TIME '+Date.now());await send('INFO');
+    await send('TIME '+Date.now());await send('MODE PUTT');await send('INFO');
     toast(L('M5 conectado','M5 connected'));
   }catch(e){S.conn='off';render();if(e.name!=='NotFoundError')toast(L('No se pudo conectar','Could not connect'),e.message)}
 }
