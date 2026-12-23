@@ -29,3 +29,19 @@ y correr `armar.py`.
 Después de cada putt: Repetir (R), Desde arriba / Desde atrás (V), con la línea recta al hoyo,
 el quiebre máximo y dónde quedó. Fichas con velocidad de cabeza y de bola, cara, path, tempo,
 backswing y recorrido. Botón English / Español (arranca en el idioma del navegador).
+
+## Driving range (`range.html`)
+
+Simulador de juego largo en la tele. Con el M5 en el palo (debajo del grip) se mide el palo
+(velocidad de cabeza, cara, path, ataque, tempo) y el juego calcula la bola: velocidad (smash del
+palo), salida, spin estimado y el vuelo con arrastre y efecto Magnus. Los coeficientes están
+ajustados con promedios de TrackMan (`herramientas/vuelo_fit.js`): driver de profesional ≈ 249 m de
+carry (real 251), hierro 7 ≈ 161 (157), PW ≈ 120 (124). Sirve con bola de gomaespuma, con bola
+real contra una red o sin bola. Palos de driver a sand, banderas de 50 a 230 m, vista detrás /
+donde cayó / dispersión, promedios por palo, metros o yardas, tiro de prueba por nivel.
+
+Mensaje que espera del M5: `SWING velocidad,cara,path,ataque,tempo,subidaMs,bajadaMs,ts,saturado`
+(velocidad de cabeza en m/s ya con el largo del palo; cara + cerrada, path + afuera→adentro,
+ataque + hacia arriba). Le manda al M5 `CLUB <id> <largo m>` al elegir palo. Mientras el
+firmware no tenga el modo swing, también acepta las líneas `PUTT` (escala la velocidad al largo
+del palo), pero un swing completo puede saturar el giróscopo.
