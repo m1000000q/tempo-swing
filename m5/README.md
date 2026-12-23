@@ -26,3 +26,27 @@ Bluetooth: servicio UART de Nordic (6E400001-…), líneas de texto. Del móvil:
 En el móvil (Golf MOVIL 0.22 o más nueva): con la app abierta busca el M5, se conecta sola, le pone
 la hora y le pide los putts nuevos (`SYNC` desde el último que tiene). Se guardan en el móvil
 (`m5_putts.txt`) y aparecen en la pestaña Putt junto con los del reloj, con su recorrido.
+
+## Modo swing (0.7, rama `rango-m5`, sin probar todavía en el aparato)
+
+Para el driving range de la tele (`juego/range.html`). Con el M5 en la punta del grip (el mismo
+soporte), mide el swing completo: velocidad de la cabeza, cara, path y ataque en el impacto, y el
+tempo. En este modo el sensor pasa a ±2000 °/s y ±16 g; si un swing muy rápido igual lo satura,
+estima el pico con una parábola (lo marca como saturado y lo muestra en ámbar).
+
+- Se activa solo cuando el range manda `MODE SWING` o `CLUB <id> <largo m>`; `MODE PUTT` vuelve
+  al putt. También desde el menú: "Modo: putt / swing". Al prender arranca siempre en putt.
+- Manda `SWING velocidad,cara,path,ataque,tempo,subidaMs,bajadaMs,ts,saturado`
+  (m/s y grados; cara + cerrada, path + afuera→adentro, ataque + hacia arriba). No se guardan.
+- Cómo calcula: quieta en el address toma la vertical y la dirección de la varilla (el eje Z del
+  M5); la línea de juego es la horizontal perpendicular a la varilla. Integra el giróscopo
+  desde ahí; el top es donde se invierte el giro y el impacto, donde la varilla vuelve a pasar
+  por su posición del address (interpolado entre muestras, porque la cara gira ~2° por ms).
+- Probado con swings simulados (`test/native/sim_swings.cpp`, incluye zurda y un driver que
+  satura): velocidad ±2 %, cara y path ±1°, tempo ±25 ms.
+  `g++ -O2 -std=c++17 -I src test/native/sim_swings.cpp -o sim && ./sim`
+- Falta probarlo de verdad: en un swing real la varilla en el impacto no está igual que en el
+  address (manos adelante), así que la cara y el path seguramente necesiten una calibración con
+  5 golpes rectos, como el path del putt.
+
+Binario listo para grabar: `firmware/golf-m5-0.7-swing.bin` (en 0x0, igual que siempre).

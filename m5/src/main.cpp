@@ -13,24 +13,28 @@
 #include <esp_timer.h>
 #include <mutex>
 #include "putt.h"
+#include "swing.h"
 
-static const char* FW = "0.6";
+static const char* FW = "0.7";
 
 // ---------- IMU (MPU6886 on the internal I2C bus) ----------
 static const uint8_t MPU = 0x68;
 static const uint32_t I2C_HZ = 400000;
-static const double ACC_SCALE = 9.80665 / 4096.0;          // ±8 g
-static const double GYR_SCALE = (M_PI / 180.0) / 65.5;      // ±500 °/s
+// Putt: ±8 g, ±500 °/s (fine). Swing: ±16 g, ±2000 °/s (a full swing turns the grip ~2000 °/s).
+static double ACC_SCALE = 9.80665 / 4096.0;
+static double GYR_SCALE = (M_PI / 180.0) / 65.5;
 static const int RATE_HZ = 400;
 
-static void imuSetup() {
+static void imuSetup(bool swingRange = false) {
     auto& i2c = M5.In_I2C;
     i2c.writeRegister8(MPU, 0x6B, 0x01, I2C_HZ);  // wake, PLL clock
     delay(20);
     i2c.writeRegister8(MPU, 0x19, 0x00, I2C_HZ);  // sample rate 1 kHz
     i2c.writeRegister8(MPU, 0x1A, 0x01, I2C_HZ);  // gyro low-pass 176 Hz
-    i2c.writeRegister8(MPU, 0x1B, 0x08, I2C_HZ);  // gyro ±500 °/s
-    i2c.writeRegister8(MPU, 0x1C, 0x10, I2C_HZ);  // accel ±8 g
+    i2c.writeRegister8(MPU, 0x1B, swingRange ? 0x18 : 0x08, I2C_HZ);  // gyro ±2000 / ±500 °/s
+    i2c.writeRegister8(MPU, 0x1C, swingRange ? 0x18 : 0x10, I2C_HZ);  // accel ±16 / ±8 g
+    ACC_SCALE = 9.80665 / (swingRange ? 2048.0 : 4096.0);
+    GYR_SCALE = (M_PI / 180.0) / (swingRange ? 16.4 : 65.5);
     i2c.writeRegister8(MPU, 0x1D, 0x01, I2C_HZ);  // accel low-pass 218 Hz (keeps the ball's shock)
     i2c.writeRegister8(MPU, 0x23, 0x00, I2C_HZ);  // no FIFO
 }
@@ -58,6 +62,13 @@ static volatile bool paused = false;
 static bool sound = true;
 static void beep(int hz, int ms) { if (sound) M5.Speaker.tone(hz, ms); }
 static putt::Detector det;
+// Swing mode (driving range in the TV): the game asks for it with MODE SWING or CLUB <id> <len>.
+static swing::Detector sw;
+static volatile bool swingMode = false, wantMode = false;
+static volatile swing::State swState = swing::State::WAIT_STILL;
+static std::deque<swing::Swing> swingbox;
+static std::string clubId = "7i";
+static bool haveSwing = false; static swing::Swing lastSwing;
 static double gyrOffset[3] = { 0, 0, 0 };
 static Preferences prefs;
 
@@ -104,13 +115,22 @@ static void sensorLoop(void*) {
         pending = p; pending.ts = nowMs(); pendingTrace = true; traceAt = esp_timer_get_time() / 1e6 + putt::Detector::TRACE_AFTER + 0.05;
     };
     det.onReject = [](const char* why, const putt::Putt&) { std::lock_guard<std::mutex> l(mtx); rejects.push_back(why); };
+    sw.onState = [](swing::State s) { swState = s; };
+    sw.onSwing = [](const swing::Swing& s) { swing::Swing x = s; x.ts = nowMs(); std::lock_guard<std::mutex> l(mtx); swingbox.push_back(x); };
+    sw.onReject = [](const char* why) { std::lock_guard<std::mutex> l(mtx); rejects.push_back(why); };
     double a[3], g[3];
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (wantReset) { det.reset(); pendingTrace = false; wantReset = false; }
+        if (wantMode) { { std::lock_guard<std::mutex> l(i2cMtx); imuSetup(swingMode); } det.reset(); sw.reset(); pendingTrace = false; wantMode = false; }
+        if (wantReset) { det.reset(); sw.reset(); pendingTrace = false; wantReset = false; }
         if (paused) continue;
         if (!imuRead(a, g)) continue;
         double t = esp_timer_get_time() / 1e6;
+        if (swingMode) {
+            sw.feedAccel(a[0], a[1], a[2]);
+            sw.feedGyro(t, g[0] - gyrOffset[0], g[1] - gyrOffset[1], g[2] - gyrOffset[2]);
+            continue;
+        }
         det.feedAccel(a[0], a[1], a[2]);
         det.feedGyro(t, g[0] - gyrOffset[0], g[1] - gyrOffset[1], g[2] - gyrOffset[2]);
         if (pendingTrace && t >= traceAt) {
@@ -218,15 +238,28 @@ static const char* resetName(esp_reset_reason_t r) {
 }
 
 static std::string info() {
-    char b[128];
-    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s heap=%u reset=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
-             std::isnan(det.pathOffset) ? "no" : "si", (unsigned)ESP.getFreeHeap(), bootWhy ? bootWhy : "ok");
+    char b[176];
+    snprintf(b, sizeof b, "INFO fw=%s bat=%d lefty=%d path=%s heap=%u reset=%s mode=%s club=%s", FW, (int)M5.Power.getBatteryLevel(), det.leftHanded ? 1 : 0,
+             std::isnan(det.pathOffset) ? "no" : "si", (unsigned)ESP.getFreeHeap(), bootWhy ? bootWhy : "ok", swingMode ? "swing" : "putt", clubId.c_str());
     return b;
+}
+
+static void setMode(bool swingOn) {
+    if (swingOn == swingMode) { sendLine(info()); return; }
+    swingMode = swingOn; wantMode = true; haveSwing = false;
+    beep(swingOn ? 2600 : 1800, 60);
+    sendLine(info());
 }
 
 static void handleCommand(const std::string& c) {
     if (c.rfind("TIME ", 0) == 0) clockSet(atoll(c.c_str() + 5));
-    else if (c.rfind("LEFTY ", 0) == 0) { det.leftHanded = c.size() > 6 && c[6] == '1'; prefs.putBool("lefty", det.leftHanded); sendLine(info()); }
+    else if (c.rfind("LEFTY ", 0) == 0) { det.leftHanded = c.size() > 6 && c[6] == '1'; sw.leftHanded = det.leftHanded; prefs.putBool("lefty", det.leftHanded); sendLine(info()); }
+    else if (c == "MODE SWING" || c == "MODE PUTT") setMode(c == "MODE SWING");
+    else if (c.rfind("CLUB ", 0) == 0) {   // CLUB <id> <length m>: the range chose a club
+        char id[8] = { 0 }; double len = 0;
+        if (sscanf(c.c_str() + 5, "%7s %lf", id, &len) == 2 && len > 0.5 && len < 1.4) { clubId = id; sw.clubLen = len; }
+        setMode(true);
+    }
     else if (c.rfind("SYNC ", 0) == 0) {
         long long after = atoll(c.c_str() + 5);
         sendLine(info());
@@ -277,6 +310,11 @@ static void drawStatus() {
     canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2);
     const char* st; uint16_t col;
     if (paused) { st = "En pausa"; col = GREY; }
+    else if (swingMode) switch (swState) {
+        case swing::State::ARMED: st = "Swing: Listo"; col = C_GREEN; break;
+        case swing::State::SWING: st = "Swing..."; col = AMBER; break;
+        default: st = "Swing: quieta en el address..."; col = GREY;
+    }
     else switch (detState) {
         case putt::State::ARMED: st = calibrating >= 0 ? "Calibrando: Listo" : "Listo"; col = C_GREEN; break;
         case putt::State::BACKSWING: case putt::State::DOWNSWING: st = "Golpe..."; col = AMBER; break;
@@ -288,6 +326,31 @@ static void drawStatus() {
     canvas.setTextDatum(top_right); canvas.setTextColor(connected ? C_BLUE : GREY); canvas.drawString(b, 238, 1);
 }
 
+static void drawSwing() {
+    char b[64];
+    canvas.setTextDatum(middle_center);
+    if (!haveSwing) {
+        canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
+        snprintf(b, sizeof b, "Modo swing - palo %s", clubId.c_str()); canvas.drawString(b, 120, 46);
+        canvas.drawString("Quieta en el address y swing", 120, 68);
+        canvas.setTextColor(GREY); canvas.drawString("los datos van a la tele", 120, 92);
+        return;
+    }
+    const swing::Swing& s = lastSwing;
+    canvas.setTextDatum(top_center); canvas.setFont(&fonts::Font2); canvas.setTextColor(GREY);
+    canvas.drawString("CABEZA km/h", 62, 22); canvas.drawString("CARA", 150, 22); canvas.drawString("PATH", 207, 22);
+    canvas.setFont(&fonts::FreeSansBold18pt7b); canvas.setTextColor(s.saturated ? AMBER : C_WHITE);
+    snprintf(b, sizeof b, "%.0f", s.speed * 3.6); canvas.drawString(b, 62, 40);
+    canvas.setFont(&fonts::FreeSansBold12pt7b);
+    snprintf(b, sizeof b, "%+.1f", s.faceDeg); canvas.setTextColor(valueColour(s.faceDeg / 1.5)); canvas.drawString(b, 150, 44);
+    snprintf(b, sizeof b, "%+.1f", s.pathDeg); canvas.setTextColor(valueColour(s.pathDeg / 2)); canvas.drawString(b, 207, 44);
+    canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE);
+    canvas.drawString(faceWord(s.faceDeg), 150, 74); canvas.drawString(fabs(s.pathDeg) < 0.5 ? "recto" : s.pathDeg > 0 ? "fuera-dentro" : "dentro-fuera", 207, 74);
+    canvas.drawFastVLine(120, 26, 66, DIM);
+    snprintf(b, sizeof b, "Tempo %.1f:1   ataque %+.1f   %s", s.tempo, s.attackDeg, clubId.c_str());
+    canvas.setTextDatum(middle_center); canvas.drawString(b, 120, 104);
+}
+
 static void drawNumbers() {
     char b[48];
     canvas.setTextDatum(middle_center);
@@ -296,6 +359,7 @@ static void drawNumbers() {
         canvas.setFont(&fonts::Font2); canvas.drawString("2 toques en M5 para seguir", 120, 88);
         return;
     }
+    if (swingMode) { drawSwing(); return; }
     if (calibDoneAt && millis() - calibDoneAt < 5000) {   // the result of the calibration, big
         canvas.setFont(&fonts::FreeSansBold12pt7b); canvas.setTextColor(calibOk ? C_GREEN : AMBER);
         canvas.drawString(calibOk ? "Path calibrado" : "No se calibro", 120, 52);
@@ -359,13 +423,14 @@ static void drawTrace() {
 }
 
 // ---------- menu (side button moves, M5 chooses) ----------
-enum MenuItem { M_BACK, M_PAUSE, M_VIEW, M_CALIB, M_HAND, M_SOUND, M_NEW, M_OFF, M_COUNT };
+enum MenuItem { M_BACK, M_PAUSE, M_MODE, M_VIEW, M_CALIB, M_HAND, M_SOUND, M_NEW, M_OFF, M_COUNT };
 static bool menuOpen = false; static int menuSel = 0; static uint32_t menuAt = 0;
 
 static std::string menuLabel(int i) {
     switch (i) {
         case M_BACK: return "Volver";
         case M_PAUSE: return paused ? "Seguir midiendo" : "Pausar";
+        case M_MODE: return swingMode ? "Modo: swing (pasar a putt)" : "Modo: putt (pasar a swing)";
         case M_VIEW: return view == 0 ? "Ver recorrido" : "Ver numeros";
         case M_SOUND: return sound ? "Sonido: si" : "Sonido: no";
         case M_CALIB: return calibrating >= 0 ? "Cancelar calibracion" : std::isnan(det.pathOffset) ? "Calibrar path (sin calibrar)" : "Recalibrar path (ya calibrado)";
@@ -398,6 +463,7 @@ static void choose(int i) {
     switch (i) {
         case M_PAUSE: paused = !paused; if (!paused) wantReset = true; break;
         case M_SOUND: sound = !sound; prefs.putBool("sound", sound); menuOpen = true; menuAt = millis(); break;
+        case M_MODE: setMode(!swingMode); break;
         case M_VIEW: view = 1 - view; break;
         case M_CALIB:
             if (calibrating >= 0) { calibrating = -1; calibMsg = "calibracion cancelada"; calibOk = false; calibDoneAt = millis(); }
@@ -433,7 +499,7 @@ static void draw() {
     if (menuOpen) { canvas.setTextDatum(top_left); canvas.setFont(&fonts::Font2); canvas.setTextColor(C_WHITE); canvas.drawString("Menu", 8, 1); drawMenu(); }
     else {
         drawStatus();
-        if (paused || view == 0 || calibrating >= 0) drawNumbers(); else drawTrace();
+        if (paused || view == 0 || calibrating >= 0 || swingMode) drawNumbers(); else drawTrace();
     }
     drawHint();
     canvas.pushSprite(0, 0);
@@ -454,7 +520,7 @@ void setup() {
     prefs.begin("putt", false);
     imuSetup();
     gyroOffsetAtBoot();
-    det.leftHanded = prefs.getBool("lefty", false);
+    det.leftHanded = prefs.getBool("lefty", false); sw.leftHanded = det.leftHanded;
     sound = prefs.getBool("sound", true);
     det.pathOffset = prefs.getDouble("pathOff", NAN);
     clockFromRtc();
@@ -485,8 +551,13 @@ void loop() {
         }
     }
 
-    std::deque<Item> got; std::deque<std::string> why, cmds;
-    { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); }
+    std::deque<Item> got; std::deque<std::string> why, cmds; std::deque<swing::Swing> swings;
+    { std::lock_guard<std::mutex> l(mtx); got.swap(outbox); why.swap(rejects); cmds.swap(commands); swings.swap(swingbox); }
+    for (auto& s : swings) {   // not stored: the range keeps the session
+        lastSwing = s; haveSwing = true; count++;
+        beep(s.saturated ? 1500 : 2400, 50);
+        sendLine("SWING " + swing::encode(s));
+    }
     for (auto& c : cmds) handleCommand(c);
     for (auto& w : why) { lastReject = w; rejectAt = millis(); beep(700, 120); }
     for (auto& it : got) {
