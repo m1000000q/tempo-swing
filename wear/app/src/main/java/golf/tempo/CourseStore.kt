@@ -16,6 +16,7 @@ val KNOWN_COURSES = listOf(
     KnownCourse("cng", "Centro Nacional", LatLon(40.4866, -3.7373), 1500),
     KnownCourse("olivar", "Olivar de la Hinojosa", LatLon(40.4663, -3.6028), 1500),
     KnownCourse("barberan", "Barberán y Collar", LatLon(40.3693, -3.7988), 1500),
+    KnownCourse("encin", "El Encín (Alcalá)", LatLon(40.5215, -3.3130), 1500),
 )
 
 /** Course data from OpenStreetMap (via Overpass), kept as files on the watch so play works offline. */

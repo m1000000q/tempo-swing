@@ -33,4 +33,11 @@ class BundledCoursesTest {
         assertEquals(0, c.holes.size)
         assertTrue(c.greens.size >= 18)
     }
+
+    @Test fun encinHasItsGreens() {
+        val c = load("encin")
+        assertEquals(0, c.holes.size)   // OpenStreetMap has its greens, not its holes (yet)
+        assertEquals(18, c.greens.size)
+        assertTrue(c.greens.all { dist(it.centre, LatLon(40.5215, -3.3130)) < 1500 })
+    }
 }
